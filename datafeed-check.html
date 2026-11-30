@@ -241,7 +241,7 @@ tr.status-nomap{border-left:3px solid var(--text-faint);opacity:.7;}
             <th>DQ Status</th><th>Event ID</th><th>BCM Event Date</th><th>Sport</th><th>BCM Event Name</th>
             <th>Feed Name</th><th>Provider</th><th>Provider ID</th>
             <th>Provider Event Name</th><th>Provider League</th><th>Provider Date</th><th>Provider Time</th>
-            <th>Provider ID Match</th><th>Date Match</th><th>Time Match</th><th>Event Match</th>
+            <th>Provider ID Match</th><th>Date Match</th><th>Time Match</th><th>Home Team Identity</th><th>Away Team Identity</th><th>Event Match</th>
             <th>Similarity %</th><th>Reason</th><th>Source File</th>
           </tr></thead>
           <tbody id="results-tbody"></tbody>
@@ -616,7 +616,7 @@ const DFC = {
   // (Prepare Mapping and the review checkbox depend on them); these labels are
   // only what agents see on screen, in the filter and in the export.
   AGENT_STATUSES: ['Valid Mapping', 'Wrong Mapping', 'Date not matching', 'Time not matching',
-    'Needs Review', 'Provider Data Missing', 'Missed Mapping', 'OP3', 'OP3 - Remove Mapping',
+    'Needs Review', 'Incorrect BCM Event / Team Mismatch', 'Provider Data Missing', 'Missed Mapping', 'OP3', 'OP3 - Remove Mapping',
     'Not Mapped', 'Out of Scope'],
 
   agentStatus(r){
@@ -627,6 +627,7 @@ const DFC = {
         if (r.idMatch === false) return 'Wrong Mapping';     // ID not in provider file; a similar event exists
         if (r.dateMatch === false) return 'Date not matching';
         if (r.timeMatch === false) return 'Time not matching';
+        if (r.teamMismatch) return 'Incorrect BCM Event / Team Mismatch';
         return 'Needs Review';
       case 'Provider Data Not Available': return 'Provider Data Missing';
       case 'Potential Missed Mapping': return 'Missed Mapping';
@@ -641,7 +642,7 @@ const DFC = {
   agentClass(label){
     return ({
       'Valid Mapping':'correct', 'Wrong Mapping':'wrong', 'Date not matching':'wrong',
-      'Time not matching':'review', 'Needs Review':'review', 'Provider Data Missing':'review',
+      'Time not matching':'review', 'Needs Review':'review', 'Incorrect BCM Event / Team Mismatch':'review', 'Provider Data Missing':'review',
       'Missed Mapping':'wrong', 'OP3':'op3', 'OP3 - Remove Mapping':'dq',
       'Not Mapped':'nomap', 'Out of Scope':'nomap'
     })[label] || 'review';
@@ -737,12 +738,14 @@ const DFC = {
         <td>${this._tick(r.idMatch)}</td>
         <td>${this._tick(r.dateMatch)}</td>
         <td>${this._tick(r.timeMatch)}</td>
+        <td>${this._tick(r.homeIdentity)}</td>
+        <td>${this._tick(r.awayIdentity)}</td>
         <td>${this._tick(r.eventMatch)}</td>
         <td>${r.similarity==null?'—':r.similarity+'%'}</td>
         <td style="white-space:normal;min-width:220px;">${this.esc(r.reason)}</td>
         <td>${this.esc(r.sourceFile||'—')}</td>
       </tr>`;
-    }).join('') || '<tr><td colspan="19" style="text-align:center;padding:24px;color:var(--text-faint);">No rows match the current filters.</td></tr>';
+    }).join('') || '<tr><td colspan="21" style="text-align:center;padding:24px;color:var(--text-faint);">No rows match the current filters.</td></tr>';
   },
 
   download(){
@@ -764,6 +767,8 @@ const DFC = {
       'Provider ID Match': r.idMatch===true?'Yes':r.idMatch===false?'No':'',
       'Date Match': r.dateMatch===true?'Yes':r.dateMatch===false?'No':'',
       'Time Match': r.timeMatch===true?'Yes':r.timeMatch===false?'No':'',
+      'Home Team Identity': r.homeIdentity===true?'Yes':r.homeIdentity===false?'No':'',
+      'Away Team Identity': r.awayIdentity===true?'Yes':r.awayIdentity===false?'No':'',
       'Event Match': r.eventMatch===true?'Yes':r.eventMatch===false?'No':'',
       'Similarity %': r.similarity==null?'':r.similarity,
       'Agent Verified': r.overridden ? 'Yes' : '',
@@ -1179,6 +1184,11 @@ const DFC = {
     if (m) {
       return `${this.pad(m[2])}-${this.pad(m[1])}-${m[3]} ${this.pad(m[4])}:${m[5]}`; // swap dd and mm
     }
+    // YYYY-MM-DD hh:mm[:ss[.f]][Z|±hh[:mm]]  (also / separators, T between date and time); wall-clock, no tz shift
+    const y = str.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})(?:\s+|T)(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[+\-]\d{2}(?::?\d{2})?)?$/i);
+    if (y) {
+      return `${this.pad(y[2])}-${this.pad(y[3])}-${y[1]} ${this.pad(y[4])}:${y[5]}`;
+    }
     return str;
   },
 
@@ -1261,6 +1271,205 @@ const DQ = {
   bgIndex: null,
   brIndex: null,
   op3: [],
+
+  // ---- team-mismatch helpers (isolated BCM team source + splitters) ----
+  TEAM_SOURCE: 'eventName',
+  bcmTeamSource(bcm){ return (bcm && bcm.bcmEventName) || ''; },
+  // Split on the LAST " - ". Returns {home, away} or null when no separator / blank side.
+  splitBcmTeams(str){
+    const s = String(str==null?'':str);
+    const i = s.lastIndexOf(' - ');
+    if (i < 0) return null;
+    const home = s.slice(0, i).trim();
+    const away = s.slice(i + 3).trim();
+    if (!home || !away) return null;
+    return { home, away };
+  },
+  bcmTeamsOf(bcm){ return this.splitBcmTeams(this.bcmTeamSource(bcm)); },
+  splitProviderName(str){
+    const parts = String(str==null?'':str).split(/\s+vs\.?\s+|\s+v\s+|\s+-\s+/i).map(p=>p.trim());
+    if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+    return { home: parts[0], away: parts[1] };
+  },
+  providerTeamsOf(provider, f){
+    if (!f) return null;
+    if (provider === 'BR'){
+      const h = String(f.home||'').trim(), a = String(f.away||'').trim();
+      if (h && a) return { home: h, away: a };
+    }
+    return this.splitProviderName(f.name);
+  },
+  competitionText(hit, provider){
+    const f = (hit && hit.fields) || {};
+    if (provider !== 'BR') return String(f.league||'').trim();
+    const row = (hit && hit.row) || {};
+    const g = (...keys) => { for (const k of keys){ if (row[k] != null && String(row[k]).trim()) return String(row[k]).trim(); } return ''; };
+    return [g('Unique Tournament','unique tournament'), g('Tournament','tournament'), String(f.league||'').trim()]
+      .filter(Boolean).join(' ');
+  },
+
+  // ---- per-team identity traits (tier / gender / age). Similarity is never used here. ----
+  // Evaluated in order on the normalised name; first match wins, else 'senior'.
+  TIER_PATTERNS: [
+    { tier:'third',   re:/\biii\b/ },
+    // one merged second-team tier: B, Reserve(s), II, 2nd, Second Team (trailing "b" needs another token before it)
+    { tier:'reserve', re:/\b(reserve|reserves|ii|2nd)\b|\bsecond team\b|\S\s+b(\s+team)?$/ }  // tested on the name with trailing gender/age tokens removed
+  ],
+  // Leading club-prefix noise ignored when comparing base names (only when another token remains).
+  CLUB_PREFIXES: ['sc','fc','cf','ac','bc'],
+  AGE_ONE_SIDED_NEEDS_COMPETITION: true,
+  _GENDER_W: /\b(women|woman|female|ladies)\b/,
+  _GENDER_M: /\b(men|male)\b/,
+  _AGE_RE: /\bu ?(1[6-9]|2[0-5])\b/,
+  _YOUTH_RE: /\b(junior|juniors|youth)\b/,
+  _identNorm(name){
+    const s = String(name==null?'':name).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+      .replace(/[()\[\]]/g,' ');
+    return DFC.normalize(s);
+  },
+  _genderOf(t){ return this._GENDER_W.test(t) ? 'W' : this._GENDER_M.test(t) ? 'M' : ''; },
+  _ageOf(t){
+    const m = t.match(this._AGE_RE);
+    if (m) return 'u'+m[1];
+    return this._YOUTH_RE.test(t) ? 'youth' : '';
+  },
+  _TRAIL_RE: /\s+(women|woman|female|ladies|men|male|junior|juniors|youth|u ?(1[6-9]|2[0-5]))$/,
+  _stripTrail(t){
+    let prev;
+    do { prev = t; t = t.replace(this._TRAIL_RE,'').trim(); } while (t !== prev);
+    return t;
+  },
+  teamTraits(name){
+    const t = this._identNorm(name);
+    const ts = this._stripTrail(t);   // tier is detected ignoring trailing gender/age tokens
+    let tier = 'senior';
+    for (const p of this.TIER_PATTERNS){ if (p.re.test(ts)){ tier = p.tier; break; } }
+    let base = t
+      .replace(/\b(reserve|reserves|iii|ii|2nd|second team|women|woman|female|ladies|men|male|junior|juniors|youth)\b/g,' ')
+      .replace(this._AGE_RE,' ')
+      .replace(/\s+/g,' ').trim();
+    base = this._stripTrail(base).replace(/(\S)\s+b(\s+team)?$/,'$1').trim();
+    const bt = base.split(' ');
+    if (bt.length > 1 && this.CLUB_PREFIXES.indexOf(bt[0]) >= 0) base = bt.slice(1).join(' ');
+    return { base, tier, gender: this._genderOf(t), age: this._ageOf(t), distinctive: this.distinctiveTokens(base) };
+  },
+  // ---- Distinctive-word rule: generic club words never identify a club ----
+  GENERIC_CLUB_WORDS: ['belediyesi','belediyespor','belediye','spor','sk','kulubu','club','clube','fc','sc','cf','ac','bc','bk','kk','united','city','athletic','sporting','basket','basketbol','futbol'],
+  distinctiveTokens(base){
+    const g = this.GENERIC_CLUB_WORDS;
+    return String(base==null?'':base).split(/\s+/).filter(w => w && g.indexOf(w) < 0);
+  },
+  _lev(a, c){
+    if (typeof DFC !== 'undefined' && DFC.levenshtein) return DFC.levenshtein(a, c);
+    const m = a.length, n = c.length;
+    const dp = Array.from({length:m+1}, (_, i) => { const r = Array(n+1).fill(0); r[0] = i; return r; });
+    for (let j = 0; j <= n; j++) dp[0][j] = j;
+    for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
+      dp[i][j] = Math.min(dp[i-1][j]+1, dp[i][j-1]+1, dp[i-1][j-1] + (a[i-1] === c[j-1] ? 0 : 1));
+    return dp[m][n];
+  },
+  closeTokens(a, c){
+    if (a === c) return true;
+    if (Math.min(a.length, c.length) >= 3 && (a.indexOf(c) === 0 || c.indexOf(a) === 0)) return true;
+    return a.length >= 5 && c.length >= 5 && this._lev(a, c) === 1;
+  },
+  // b, p = team traits. Returns true when the distinctive club words differ.
+  nameConflict(b, p){
+    const db = (b && b.distinctive) || [], dp = (p && p.distinctive) || [];
+    if (!db.length || !dp.length) return false;
+    const S = dp.length < db.length ? dp : db, L = S === db ? dp : db;
+    return !S.every(t => L.some(u => this.closeTokens(t, u)));
+  },
+  // Distinctive words on each side that have no close counterpart on the other side.
+  _nameDiff(b, p){
+    const un = (x, y) => x.filter(t => !y.some(u => this.closeTokens(t, u)));
+    return { b: un(b.distinctive, p.distinctive), p: un(p.distinctive, b.distinctive) };
+  },
+  competitionTraits(text){
+    const t = this._identNorm(text);
+    return { gender: this._genderOf(t), age: this._ageOf(t) };
+  },
+  // b = BCM side traits, p = provider side traits, ct = competition traits.
+  sideIdentity(b, p, ct){
+    ct = ct || { gender:'', age:'' };
+    const ind = [];
+    if (b.tier !== p.tier){
+      if (b.tier === 'senior') ind.push(p.tier+' marker on the provider only');
+      else if (p.tier === 'senior') ind.push(b.tier+' marker on the BCM only');
+      else ind.push('tier differs ('+b.tier+' vs '+p.tier+')');
+    }
+    // gender
+    if (b.gender && p.gender && b.gender !== p.gender) ind.push('gender differs ('+b.gender+' vs '+p.gender+')');
+    else if (ct.gender){
+      if (b.gender && b.gender !== ct.gender) ind.push('BCM gender '+b.gender+' differs from competition '+ct.gender);
+      if (p.gender && p.gender !== ct.gender) ind.push('provider gender '+p.gender+' differs from competition '+ct.gender);
+    }
+    // age
+    if (b.age && p.age){
+      if (b.age !== p.age && b.age !== 'youth' && p.age !== 'youth') ind.push('age differs ('+b.age+' vs '+p.age+')');
+    } else if ((b.age || p.age) && this.AGE_ONE_SIDED_NEEDS_COMPETITION){
+      const m = b.age || p.age;
+      const ok = !!ct.age && (m === 'youth' || ct.age === 'youth' || ct.age === m);
+      if (!ok) ind.push('age marker '+m+' on the '+(b.age ? 'BCM' : 'provider')+' only');
+    }
+    if (this.nameConflict(b, p)){
+      const d = this._nameDiff(b, p);
+      const q = a => a.map(w => "'" + w + "'").join(' ');
+      ind.push('club name differs (' + (q(d.b) || "''") + ' vs ' + (q(d.p) || "''") + ')');
+    }
+    return { pass: ind.length === 0, indicators: ind };
+  },
+
+  // ---- orientation pairing ----
+  ORIENT_MARGIN: 20,
+  // Original marker text of a tier on a raw team name (for readable reasons), e.g. 'B', 'II'.
+  _tierMarker(name){
+    let s = String(name==null?'':name).replace(/[()\[\]]/g,' ').replace(/\s+/g,' ').trim();
+    const tr = /\s+(women|woman|female|ladies|men|male|junior|juniors|youth|u-?\s?(?:1[6-9]|2[0-5]))$/i;
+    let prev; do { prev = s; s = s.replace(tr,'').trim(); } while (s !== prev);
+    const m = s.match(/\b(reserves?|iii|ii|2nd|second team)\b/i) || s.match(/\S\s+(b)(?:\s+team)?\s*$/i);
+    return m ? m[1] : '';
+  },
+  teamIdentity(bcm, provider, f, hit){
+    if (this.isTennis(bcm && bcm.bcmSport)) return null;
+    const bt = this.bcmTeamsOf(bcm);
+    const pt = this.providerTeamsOf(provider, f);
+    if (!bt || !pt) return null;
+    const ct = this.competitionTraits(this.competitionText(hit, provider));
+    const B = { home: this.teamTraits(bt.home), away: this.teamTraits(bt.away) };
+    const P = { home: this.teamTraits(pt.home), away: this.teamTraits(pt.away) };
+    const build = (rev) => {
+      const pair = { home: rev ? 'away' : 'home', away: rev ? 'home' : 'away' };
+      const sides = {}; let fail = 0, aff = 0;
+      for (const s of ['home','away']){
+        const ps = pair[s];
+        const r = this.sideIdentity(B[s], P[ps], ct);
+        sides[s] = { pass: r.pass, indicators: r.indicators, bcmName: bt[s], provName: pt[ps] };
+        if (!r.pass) fail++;
+        aff += DFC.sim(B[s].base, P[ps].base);
+      }
+      return { rev, sides, fail, aff: aff / 2 };
+    };
+    const fwd = build(false), rv = build(true);
+    const amax = Math.max(fwd.aff, rv.aff);
+    const eligible = [fwd, rv].filter(o => o.aff >= amax - this.ORIENT_MARGIN);
+    eligible.sort((a, b) => (a.fail - b.fail) || (b.aff - a.aff) || ((a.rev?1:0) - (b.rev?1:0)));
+    const c = eligible[0];
+    const reasons = [];
+    for (const s of ['home','away']){
+      const r = c.sides[s];
+      if (r.pass) continue;
+      const inds = r.indicators.map(t => {
+        const mk = /^(reserve|third) marker/.test(t)
+          ? this._tierMarker(/provider only/.test(t) ? r.provName : r.bcmName) : '';
+        return mk ? t.replace(' marker ', " marker '" + mk + "' ") : t;
+      });
+      reasons.push((s === 'home' ? 'Home' : 'Away') + ' team: BCM "' + r.bcmName + '" vs provider "' + r.provName + '": ' + inds.join(', ') + '.');
+    }
+    if (c.rev && fwd.fail > 0 && c.fail === 0) reasons.push('Home and away are reversed between BCM and the provider.');
+    const side = s => ({ pass: c.sides[s].pass, indicators: c.sides[s].indicators });
+    return { home: side('home'), away: side('away'), fail: c.fail > 0, orientation: c.rev ? 'reversed' : 'forward', reasons };
+  },
 
   STATUS_BADGE: {
     'Valid Mapped':'correct',
@@ -1561,6 +1770,12 @@ const DQ = {
       if (dOk === false) conflictReasons.push('provider date conflicts with BCM');
       if (dOk !== false && tOk === false && !tennis) conflictReasons.push('provider time differs beyond tolerance');
       if (swap) conflictReasons.push('Provider ID appears swapped — the provider event matches BCM Event ID "'+swap.otherId+'" better ('+Math.round(swap.otherScore)+'% vs '+Math.round(ns)+'%)');
+      const idt = tennis ? null : this.teamIdentity(bcm, provider, f, hit);
+      if (idt && idt.fail) conflictReasons.push(idt.reasons.join('; '));
+      ev.homeIdentity = idt ? idt.home.pass : null;
+      ev.awayIdentity = idt ? idt.away.pass : null;
+      ev.teamMismatch = !!(idt && idt.fail);
+      ev.identityOrientation = idt ? idt.orientation : null;
       const conflict = conflictReasons.length > 0;
       ev.swapConflict = !!swap;
       ev.dqStatus = conflict ? 'Mapping Review' : 'Valid Mapped';
@@ -1665,7 +1880,7 @@ const DQ = {
     if (ev.idMatch===true) bits.push('Exact Provider ID confirmed in '+ev.provider+' data.');
     if (ev.dateMatch!=null) bits.push('Date '+(ev.dateMatch?'matches':'differs')+'.');
     if (ev.timeMatch!=null) bits.push('Time '+(ev.timeMatch?'matches':'differs')+'.');
-    if (ev.similarity!=null) bits.push('Event name '+ev.similarity+'% (evidence only; similarity never rejects a valid ID).');
+    if (ev.similarity!=null) bits.push('Event name '+ev.similarity+'% '+(ev.teamMismatch ? '(reference only; team identity decided this row).' : '(evidence only; similarity never rejects a valid ID).'));
     return bits.join(' ');
   },
 
@@ -1744,6 +1959,10 @@ const DQ = {
         provTime: rec.provDt && rec.provDt.split(/\s+/)[1] ? rec.provDt.split(/\s+/)[1] : '',
         idMatch: rec.idMatch, dateMatch: rec.dateMatch, timeMatch: rec.timeMatch,
         eventMatch: rec.eventMatch, leagueMatch: rec.leagueMatch, swapConflict: !!rec.swapConflict,
+        homeIdentity: rec.homeIdentity!==undefined ? rec.homeIdentity : null,
+        awayIdentity: rec.awayIdentity!==undefined ? rec.awayIdentity : null,
+        teamMismatch: !!rec.teamMismatch,
+        identityOrientation: rec.identityOrientation!==undefined ? rec.identityOrientation : null,
         similarity: rec.similarity!=null ? Math.round(rec.similarity) : null,
         dqStatus: rec.dqStatus, reason: rec.reason, sourceFile: rec.sourceFile || ''
       };
