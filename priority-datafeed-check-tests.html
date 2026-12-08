@@ -1,0 +1,1229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Priority Datafeed Check - tests</title>
+<!-- Test harness for priority-datafeed-check.html (initial shell) and its tab in index.html.
+     Run headless with run-priority-datafeed-check-tests.ps1 (Edge, --allow-file-access-from-files).
+     Workbooks are built in memory with the module's own SheetJS copy; no real data, no network,
+     no Supabase call (index.html is loaded without a session, so App.boot never runs).
+     Machine-readable output: the results-json element holds the RESULTS_JSON line
+     (an object with pass, fail, skipped and results), read by the runner. -->
+<style>
+body{font-family:system-ui,Segoe UI,Arial,sans-serif;font-size:13px;margin:16px;}
+table{border-collapse:collapse;width:100%;}td,th{border:1px solid #ccc;padding:4px 6px;text-align:left;vertical-align:top;}
+.PASS{color:#087443;font-weight:700}.FAIL{color:#b42318;font-weight:700}
+#frames iframe{width:1280px;height:900px;border:0;}
+</style>
+</head>
+<body>
+<h1>Priority Datafeed Check - tests</h1>
+<div id="summary">Running...</div>
+<table id="results-table"><thead><tr><th>Status</th><th>Group</th><th>Test</th><th>Detail</th></tr></thead><tbody></tbody></table>
+<pre id="results-json"></pre>
+<div id="frames" style="position:absolute;left:-10000px;top:0;"></div>
+
+<script>
+'use strict';
+const MODULE_FILE = 'priority-datafeed-check.html';
+const MAPPER_FILE = 'index.html';
+const TEST_TIMEOUT_MS = 30000;
+const HEADERS = ['Id','start_time','sport_name','region_name','competition_name','event_name','Feed_id','MappedFeedEvent','BCMEventName'];
+const EXPECTED_COLUMNS = ['BCM ID','Competition','Country','Provider Event','BCM Event','Provider','Result','Issue'];
+// Result-table cell positions
+const C = { id: 0, comp: 1, country: 2, provEvent: 3, bcmEvent: 4, provider: 5, result: 6, issue: 7 };
+
+/* ---------------- results ---------------- */
+const results = [];
+function record(group, name, pass, detail) { results.push({ group, name, pass: !!pass, skipped: false, detail: detail || '' }); publish(false); }
+function publish(finished) {
+  const all = results.slice();
+  if (!finished) all.push({ group: 'harness', name: 'all tests finished', pass: false, skipped: false, detail: 'still running when the DOM was captured' });
+  else all.push({ group: 'harness', name: 'all tests finished', pass: true, skipped: false, detail: '' });
+  const pass = all.filter(r => r.pass).length, fail = all.length - pass;
+  const tb = document.querySelector('#results-table tbody'); tb.textContent = '';
+  all.forEach(r => {
+    const tr = document.createElement('tr');
+    [r.pass ? 'PASS' : 'FAIL', r.group, r.name, r.detail].forEach((v, i) => { const td = document.createElement('td'); td.textContent = v; if (i === 0) td.className = v; tr.appendChild(td); });
+    tb.appendChild(tr);
+  });
+  document.getElementById('summary').textContent = (finished ? 'Finished. ' : 'Running... ') + 'PASS=' + pass + ' FAIL=' + fail;
+  document.getElementById('results-json').textContent = 'RESULTS_JSON:' + JSON.stringify({ pass, fail, skipped: 0, results: all });
+}
+
+/* ---------------- utilities ---------------- */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
+function eq(a, b, m) { if (a !== b) throw new Error((m || 'values differ') + ': expected ' + JSON.stringify(b) + ', got ' + JSON.stringify(a)); }
+async function waitFor(cond, ms, label) {
+  const t0 = Date.now();
+  for (;;) { let ok = false; try { ok = !!cond(); } catch (e) { ok = false; } if (ok) return; if (Date.now() - t0 > (ms || 10000)) throw new Error('timed out waiting for ' + label); await sleep(10); }
+}
+function withTimeout(p, ms, label) { let t; return Promise.race([p.finally(() => clearTimeout(t)), new Promise((_, r) => { t = setTimeout(() => r(new Error(label + ' timed out after ' + ms + ' ms')), ms); })]); }
+
+/* ---------------- module frame ---------------- */
+let M = null;   // { frame, win, doc, PDC, XLSX, errors() }
+async function openModule() {
+  const frame = document.createElement('iframe');
+  const loaded = new Promise(res => frame.addEventListener('load', res, { once: true }));
+  frame.src = MODULE_FILE;
+  document.getElementById('frames').appendChild(frame);
+  await withTimeout(loaded, 20000, 'module frame load');
+  const win = frame.contentWindow;
+  const errs = [];
+  win.addEventListener('error', e => errs.push(String(e.message)));
+  await waitFor(() => win.PDC && win.XLSX, 5000, 'window.PDC and window.XLSX in the module');
+  const m = { frame, win, doc: win.document, PDC: win.PDC, XLSX: win.XLSX, errors: () => errs.slice() };
+  // Most tests exercise verification as a signed-in ACTIVE user. Auth itself is tested
+  // further down with the real PDC_AUTH and a fake network.
+  m.initialAuthGate = win.PDC.auth ? win.PDC.auth.getState().gate : 'notConfigured';
+  m.initialAuthMessage = win.document.getElementById('pdc-auth-message').textContent;
+  win.PDC.attachAuth(stubAuth('active'));
+  return m;
+}
+// Minimal stand-in for a PDC_AUTH instance in a fixed state.
+function stubAuth(gate, token) {
+  const l = [];
+  return {
+    state: { gate, email: 'agent@example.com', role: 'agent', message: '' },
+    getState() { return Object.assign({}, this.state); },
+    onChange(cb) { l.push(cb); return () => {}; },
+    refreshProfile() { return Promise.resolve(this.state.gate); },
+    getAccessToken() { return this.state.gate === 'active' ? Promise.resolve(token || 'test-access-token') : Promise.reject(new Error('Not signed in.')); },
+    handleUnauthorized() { return Promise.resolve(null); },
+    signOut() { this.state = { gate: 'signedOut', email: null, role: null, message: 'You have signed out.' }; l.forEach(cb => cb(this.getState())); return Promise.resolve(); },
+    init() { return Promise.resolve(); }
+  };
+}
+
+/* Build a SheetJS workbook in the module's own realm. sheets = [[name, aoa], ...] */
+function makeWb(sheets) {
+  const X = M.XLSX, wb = X.utils.book_new();
+  sheets.forEach(([name, aoa]) => X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(aoa), name));
+  return wb;
+}
+/* Round-trip a workbook through real .xlsx bytes, as an uploaded file would be. */
+function toXlsxBytes(wb) { return M.XLSX.write(wb, { bookType: 'xlsx', type: 'array' }); }
+function makeFile(bytes, name) { return new M.win.File([bytes], name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }); }
+function row(id, start, region, comp, feed, mapped, bcm, sport, ev) {
+  return [id, start, sport || 'Basketball', region, comp, ev || bcm, feed, mapped, bcm];
+}
+function sampleRows() {
+  return [
+    HEADERS,
+    row('1001', '07/12/2026 14:30', 'Spain', 'ACB', '71234567', 'Real Madrid - FC Barcelona', 'Real Madrid - Barcelona'),
+    row('1002', '13/01/2026 09:05', 'Italy', 'Lega A', '1234567', 'Virtus Bologna - Olimpia Milano', 'Virtus Bologna - Olimpia Milano'),
+    row('1003', '29/02/2028', 'Greece', 'Basket League', 'sr:match:7654321', 'Olympiacos - Panathinaikos', 'Olympiacos - Panathinaikos')
+  ];
+}
+function cellsOf(tr) { return Array.from(tr.querySelectorAll('td')).map(td => td.textContent); }
+function bodyRows() { return Array.from(M.doc.querySelectorAll('#pdc-tbody tr')); }
+function text(id) { return M.doc.getElementById(id).textContent; }
+
+/* ---------------- registry ---------------- */
+const tests = [];
+function test(group, name, fn) { tests.push({ group, name, fn }); }
+
+/* ================= 1. Module shell ================= */
+test('shell', 'module loads with window.PDC, local SheetJS and no script errors', async () => {
+  assert(typeof M.PDC.parseWorkbook === 'function', 'PDC.parseWorkbook missing');
+  assert(typeof M.XLSX.read === 'function', 'XLSX not loaded from vendor/');
+  eq(M.errors().length, 0, 'script errors in the module');
+});
+test('shell', 'header text is "Priority Datafeed Check"', async () => {
+  eq(M.doc.querySelector('h1').textContent.trim(), 'Priority Datafeed Check', 'h1');
+});
+test('shell', 'results table has the eight required columns in order', async () => {
+  const th = Array.from(M.doc.querySelectorAll('#pdc-table thead th')).map(t => t.textContent.trim());
+  eq(JSON.stringify(th), JSON.stringify(EXPECTED_COLUMNS), 'columns');
+});
+test('shell', 'initial state: no file, count "-", Check Events disabled, empty-table note', async () => {
+  M.PDC.reset();
+  eq(text('pdc-filename'), 'none selected', 'filename');
+  eq(text('pdc-count'), '\u2013', 'count');
+  assert(M.doc.getElementById('pdc-check').disabled, 'Check Events should be disabled');
+  const rs = bodyRows(); eq(rs.length, 1, 'placeholder rows'); assert(/No records/.test(rs[0].textContent), 'placeholder text');
+});
+test('shell', 'no conflicting globals: DFC, DQ, PREP, UI, state, App are not defined in the module', async () => {
+  ['DFC','DQ','PREP','UI','state','App','Auth'].forEach(n => eq(typeof M.win[n], 'undefined', 'window.' + n));
+});
+let moduleSrc = null;
+function readModuleSrc() {
+  if (moduleSrc) return Promise.resolve(moduleSrc);
+  return new Promise((res, rej) => { const x = new XMLHttpRequest(); x.open('GET', MODULE_FILE); x.onload = () => { moduleSrc = x.responseText; res(moduleSrc); }; x.onerror = () => rej(new Error('cannot read module source')); x.send(); });
+}
+test('shell', 'module source: read-only (GET only), no storage writes, no embedded key, production only in the block list', async () => {
+  const s = await readModuleSrc();
+  assert(s && s.length > 1000, 'could not read module source');
+  assert(!/method\s*:\s*['"](POST|PUT|PATCH|DELETE)['"]/i.test(s), 'a write method is used');
+  assert(/method\s*:\s*'GET'/.test(s), 'GET method not found');
+  assert(!/setItem\s*\(/.test(s), 'localStorage.setItem used');
+  assert(!/XMLHttpRequest/.test(s), 'XMLHttpRequest used');
+  assert(!/sb_publishable_[A-Za-z0-9]{8,}|sb_secret_[A-Za-z0-9]{8,}|eyJ[A-Za-z0-9_-]{20,}\./.test(s), 'a key/token is embedded in the module');
+  const prodHits = s.split('ywfvifcityihcfvyeisd').length - 1;
+  eq(prodHits, 1, 'production project reference appears outside BLOCKED_HOSTS');
+  assert(/BLOCKED_HOSTS:\s*\['ywfvifcityihcfvyeisd\.supabase\.co'\]/.test(s), 'production host is not in BLOCKED_HOSTS');
+});
+
+/* ================= 2. Worksheet detection ================= */
+test('worksheet', 'finds Cloned_events_details when it is not the first sheet', async () => {
+  const r = M.PDC.parseWorkbook(makeWb([['Summary', [['x'], ['y']]], ['Cloned_events_details', sampleRows()], ['Other', [['z']]]]));
+  assert(r.ok, r.errors.join(' | ')); eq(r.sheetName, 'Cloned_events_details', 'sheet'); eq(r.records.length, 3, 'records');
+});
+test('worksheet', 'sheet name match ignores case and surrounding spaces', async () => {
+  const r = M.PDC.parseWorkbook(makeWb([['cloned_EVENTS_details ', sampleRows()]]));
+  assert(r.ok, r.errors.join(' | ')); eq(r.records.length, 3, 'records');
+});
+test('worksheet', 'missing worksheet is rejected and the error lists the sheets found', async () => {
+  const r = M.PDC.parseWorkbook(makeWb([['Sheet1', sampleRows()], ['Data', sampleRows()]]));
+  assert(!r.ok, 'should be rejected');
+  assert(/Cloned_events_details/.test(r.errors[0]) && /Sheet1, Data/.test(r.errors[0]), r.errors[0]);
+});
+test('worksheet', 'a different sheet with the right columns is NOT used', async () => {
+  const r = M.PDC.parseWorkbook(makeWb([['Cloned_events', sampleRows()]]));
+  assert(!r.ok, 'a near-miss sheet name must not be accepted');
+});
+test('worksheet', 'empty target worksheet is rejected', async () => {
+  const r = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', [[]]]]));
+  assert(!r.ok && /empty/i.test(r.errors[0]), JSON.stringify(r.errors));
+});
+
+/* ================= 3. Required columns ================= */
+test('columns', 'all nine columns present: accepted', async () => {
+  const r = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', sampleRows()]]));
+  assert(r.ok, r.errors.join(' | '));
+});
+test('columns', 'missing Feed_id and BCMEventName: rejected, both named', async () => {
+  const aoa = sampleRows().map(r => r.filter((_, i) => i !== 6 && i !== 8));
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', aoa]]));
+  assert(!res.ok, 'should be rejected');
+  assert(/Feed_id/.test(res.errors[0]) && /BCMEventName/.test(res.errors[0]), res.errors[0]);
+});
+['Id','start_time','sport_name','region_name','competition_name','Feed_id','MappedFeedEvent','BCMEventName'].forEach(col => {
+  test('columns', 'missing required column ' + col + ': rejected', async () => {
+    const idx = HEADERS.indexOf(col);
+    const aoa = sampleRows().map(r => r.filter((_, i) => i !== idx));
+    const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', aoa]]));
+    assert(!res.ok, 'should be rejected without ' + col);
+    assert(res.errors[0].indexOf(col) !== -1, res.errors[0]);
+  });
+});
+test('columns', 'event_name is optional', async () => {
+  const aoa = sampleRows().map(r => r.filter((_, i) => i !== 5));
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', aoa]]));
+  assert(res.ok, res.errors.join(' | ')); eq(res.records.length, 3, 'records'); eq(res.records[0].eventName, '', 'eventName empty');
+});
+test('columns', 'sport_name is required: missing sport_name alone rejects the file and names it', async () => {
+  const aoa = sampleRows().map(r => r.filter((_, i) => i !== 2));
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', aoa]]));
+  assert(!res.ok, 'should be rejected'); assert(/sport_name/.test(res.errors[0]), res.errors[0]);
+  assert(!/event_name/.test(res.errors[0].split('\n')[0]), 'event_name must not be listed as missing: ' + res.errors[0]);
+});
+test('columns', 'sport_name value is kept on each record', async () => {
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', sampleRows()]]));
+  eq(res.records[0].sport, 'Basketball', 'sport');
+});
+test('columns', 'REQUIRED lists exactly the eight mandatory columns', async () => {
+  const names = M.PDC.REQUIRED.map(k => M.PDC.COLUMNS[k]).sort();
+  eq(JSON.stringify(names), JSON.stringify(['BCMEventName','Feed_id','Id','MappedFeedEvent','competition_name','region_name','sport_name','start_time'].sort()), 'required');
+});
+test('columns', 'headers match case-insensitively with surrounding spaces, in any order', async () => {
+  const base = sampleRows();
+  const order = [8, 0, 6, 1, 3, 2, 7, 4, 5];
+  const aoa = base.map((r, ri) => order.map(i => ri === 0 ? '  ' + String(r[i]).toUpperCase() + ' ' : r[i]));
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', aoa]]));
+  assert(res.ok, res.errors.join(' | '));
+  eq(res.records[0].id, '1001', 'id'); eq(res.records[0].bcmEventName, 'Real Madrid - Barcelona', 'bcm event'); eq(res.records[0].region, 'Spain', 'region');
+});
+test('columns', 'header row below leading blank rows is found', async () => {
+  const aoa = [[], [''], ...sampleRows()];
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', aoa]]));
+  assert(res.ok, res.errors.join(' | ')); eq(res.records.length, 3, 'records'); eq(res.records[0].rowNumber, 4, 'Excel row number of first record');
+});
+test('columns', 'header-only sheet is rejected (no data rows)', async () => {
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', [HEADERS]]]));
+  assert(!res.ok && /no data rows/i.test(res.errors[0]), JSON.stringify(res.errors));
+});
+
+/* ================= 4. Dates (DD/MM/YYYY, no timezone change) ================= */
+const P = s => M.PDC.parseStartTime(s);
+test('dates', '07/12/2026 14:30 is 7 December 2026 14:30 (day first)', async () => {
+  const r = P('07/12/2026 14:30'); assert(r.ok); eq(r.iso, '2026-12-07T14:30', 'iso'); eq(r.display, '07/12/2026 14:30', 'display');
+});
+test('dates', '13/01/2026 is 13 January (would be invalid if read month-first)', async () => {
+  const r = P('13/01/2026'); assert(r.ok); eq(r.iso, '2026-01-13', 'iso'); eq(r.hasTime, false, 'hasTime');
+});
+test('dates', '01/13/2026 is rejected (month 13)', async () => { assert(!P('01/13/2026').ok); });
+test('dates', '31/02/2026 and 29/02/2026 are rejected; 29/02/2028 is accepted', async () => {
+  assert(!P('31/02/2026').ok, '31/02'); assert(!P('29/02/2026').ok, '29/02/2026'); assert(P('29/02/2028').ok, '29/02/2028');
+});
+test('dates', 'single-digit parts and seconds: 7/1/2026 9:05:59 -> 07/01/2026 09:05', async () => {
+  const r = P('7/1/2026 9:05:59'); assert(r.ok); eq(r.display, '07/01/2026 09:05', 'display');
+});
+test('dates', '12-hour clock: 07/12/2026 02:30 PM -> 14:30, 12:00 AM -> 00:00', async () => {
+  eq(P('07/12/2026 02:30 PM').iso, '2026-12-07T14:30', 'PM'); eq(P('07/12/2026 12:00 AM').iso, '2026-12-07T00:00', 'AM');
+});
+test('dates', 'dash and dot separators are accepted (07-12-2026, 07.12.2026)', async () => {
+  eq(P('07-12-2026 14:30').iso, '2026-12-07T14:30', 'dash'); eq(P('07.12.2026').iso, '2026-12-07', 'dot');
+});
+test('dates', 'no timezone/offset adjustment is applied to text dates (23:30 stays 23:30, same day)', async () => {
+  eq(P('31/12/2026 23:30').iso, '2026-12-31T23:30', 'iso');
+});
+test('dates', 'year-first, words and garbage are rejected', async () => {
+  ['2026-12-07 14:30', '7 Dec 2026', 'n/a', '07/12/26', '07/12/2026 25:00', '07/12/2026 14:60'].forEach(s => assert(!P(s).ok, s + ' should be rejected'));
+});
+test('dates', 'Excel serial number is converted without timezone shift', async () => {
+  const serial = (Date.UTC(2026, 11, 7, 14, 30) - Date.UTC(1899, 11, 30)) / 86400000;
+  const r = P(serial); assert(r.ok); eq(r.iso, '2026-12-07T14:30', 'iso'); eq(r.display, '07/12/2026 14:30', 'display');
+  const d = P(Math.floor(serial)); eq(d.iso, '2026-12-07', 'date-only serial'); eq(d.hasTime, false, 'hasTime');
+});
+test('dates', 'a real Excel date cell survives the .xlsx round trip as 07/12/2026 14:30', async () => {
+  const X = M.XLSX;
+  const ws = X.utils.aoa_to_sheet(sampleRows());
+  const serial = (Date.UTC(2026, 11, 7, 14, 30) - Date.UTC(1899, 11, 30)) / 86400000;
+  ws['B2'] = { t: 'n', v: serial, z: 'dd/mm/yyyy hh:mm' };
+  const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Cloned_events_details');
+  const wb2 = X.read(new Uint8Array(toXlsxBytes(wb)), { type: 'array', cellDates: false, raw: true });
+  const res = M.PDC.parseWorkbook(wb2);
+  assert(res.ok, res.errors.join(' | ')); eq(res.records[0].date, '07/12/2026 14:30', 'date'); eq(res.records[0].issue, '', 'issue');
+});
+test('dates', 'invalid start_time is kept as written and flagged in Issue; record still counted', async () => {
+  const aoa = sampleRows(); aoa[2][1] = '01/13/2026';
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', aoa]]));
+  assert(res.ok); eq(res.records.length, 3, 'records');
+  eq(res.records[1].date, '01/13/2026', 'raw date shown'); assert(/not a valid DD\/MM\/YYYY/.test(res.records[1].issue), res.records[1].issue);
+});
+
+/* ================= 4b. Real Clone Report headers (leading / trailing whitespace) ================= */
+// Headers exactly as seen in the real 58-record Clone Report (leading spaces), plus a padded event_name.
+const REAL_HEADERS = ['Id', ' start_time', ' sport_name', ' region_name', ' competition_name', ' event_name ', ' Feed_id', 'MappedFeedEvent', 'BCMEventName'];
+function realRows(n) {
+  const aoa = [REAL_HEADERS];
+  for (let i = 0; i < n; i++) aoa.push(row(String(30000 + i), '07/12/2026 18:00', 'Spain', 'ACB', String(71000000 + i), 'Home' + i + ' - Away' + i, 'Home' + i + ' - Away' + i));
+  return aoa;
+}
+test('real headers', 'headers with leading spaces (" start_time", " sport_name", " region_name", " competition_name", " Feed_id") are accepted', async () => {
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', realRows(3)]]));
+  assert(res.ok, res.errors.join(' | '));
+  const r = res.records[0];
+  eq(r.id, '30000', 'Id'); eq(r.date, '07/12/2026 18:00', 'start_time'); eq(r.sport, 'Basketball', 'sport_name');
+  eq(r.region, 'Spain', 'region_name'); eq(r.competition, 'ACB', 'competition_name'); eq(r.feedId, '71000000', 'Feed_id');
+  eq(r.eventName, 'Home0 - Away0', 'event_name'); eq(r.issue, '', 'issue');
+});
+test('real headers', '58-record file with the real headers: 58 records', async () => {
+  const res = M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', realRows(58)]]), 'real58.xlsx');
+  assert(res.ok, res.errors.join(' | ')); eq(res.records.length, 58, 'records'); eq(text('pdc-count'), '58', 'count shown');
+  eq(bodyRows().length, 58, 'rows rendered');
+});
+test('real headers', 'trailing spaces, tabs, line breaks, non-breaking and zero-width spaces around headers are trimmed', async () => {
+  const hdr = ['\u200BId', '\tstart_time\n', 'sport_name\u00A0', '  region_name  ', '\uFEFFcompetition_name', 'event_name\r\n', 'Feed_id   ', '\u00A0MappedFeedEvent\t', ' BCMEventName \u200B'];
+  const aoa = [hdr].concat(sampleRows().slice(1));
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', aoa]]));
+  assert(res.ok, res.errors.join(' | ')); eq(res.records.length, 3, 'records');
+  eq(res.records[0].id, '1001', 'id'); eq(res.records[0].bcmEventName, 'Real Madrid - Barcelona', 'BCMEventName');
+});
+test('real headers', 'padded headers survive a real .xlsx upload through the file input', async () => {
+  M.PDC.reset();
+  const file = makeFile(toXlsxBytes(makeWb([['Cloned_events_details', realRows(5)]])), 'BCM_Clone_Report_real.xlsx');
+  const input = M.doc.getElementById('pdc-file');
+  const dt = new M.win.DataTransfer(); dt.items.add(file); input.files = dt.files;
+  input.dispatchEvent(new M.win.Event('change', { bubbles: true }));
+  await waitFor(() => text('pdc-count') === '5', 10000, 'record count 5');
+  eq(cellsOf(bodyRows()[0])[C.provider], 'Sportradar', 'provider from padded Feed_id column');
+});
+test('real headers', 'only surrounding whitespace is removed: "Feed id" (inner space) does not match Feed_id', async () => {
+  eq(M.PDC.normalizeHeader('  Feed id  '), 'Feed id', 'inner space kept');
+  const aoa = sampleRows(); aoa[0] = aoa[0].slice(); aoa[0][6] = ' Feed id ';
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', aoa]]));
+  assert(!res.ok && /Feed_id/.test(res.errors[0]), JSON.stringify(res.errors));
+});
+test('real headers', 'missing-column error lists the trimmed header names', async () => {
+  const aoa = realRows(2).map(r => r.filter((_, i) => i !== 8));
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', aoa]]));
+  assert(!res.ok, 'should be rejected');
+  assert(/Columns found: Id, start_time, sport_name, region_name/.test(res.errors[0]), res.errors[0]);
+});
+
+/* ================= 4c. Feed_id / Id kept exactly as identifiers ================= */
+const IDT = (v, l) => M.PDC.identifierText(v, l || 'Feed_id');
+test('identifiers', 'text Feed_id keeps every digit (20 digits) and leading zeros', async () => {
+  eq(IDT('71234567890123456789').text, '71234567890123456789', '20 digits'); eq(IDT('71234567890123456789').issue, '', 'no issue');
+  eq(IDT('0012345').text, '0012345', 'leading zeros');
+});
+test('identifiers', 'numeric Feed_id is written as plain digits, never scientific notation', async () => {
+  eq(IDT(71234567).text, '71234567', '8 digits'); eq(IDT(123456789012345).text, '123456789012345', '15 digits');
+  const big = IDT(1e21); eq(big.text, '1000000000000000000000', '1e21 as digits'); assert(!/e/i.test(big.text), 'scientific notation');
+});
+test('identifiers', 'numeric Feed_id above 15 digits is flagged (Excel may already have lost digits)', async () => {
+  const r = IDT(9007199254740993); assert(/more than 15 digits/.test(r.issue), r.issue); assert(/^\d+$/.test(r.text), r.text);
+});
+test('identifiers', 'Feed_id already in scientific notation in the file is kept as written and flagged; provider Unknown', async () => {
+  const r = IDT('7.12345E+15'); eq(r.text, '7.12345E+15', 'kept'); assert(/scientific notation/.test(r.issue), r.issue);
+  eq(M.PDC.providerOf(r.text), 'Unknown', 'provider');
+});
+test('identifiers', 'non-whole numeric Feed_id is flagged', async () => { assert(/not a whole number/.test(IDT(7123.5).issue)); });
+test('identifiers', '.xlsx round trip: 19-digit text Feed_id, numeric Feed_id shown as 7.12E+07 in Excel, numeric Id', async () => {
+  const X = M.XLSX;
+  const ws = X.utils.aoa_to_sheet(realRows(3));
+  ws['G2'] = { t: 's', v: '1234567890123456789' };            // text cell, 19 digits
+  ws['G3'] = { t: 'n', v: 71234567, z: '0.00E+00' };           // number formatted as scientific in Excel
+  ws['A4'] = { t: 'n', v: 987654321012 };                      // numeric BCM Id
+  const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Cloned_events_details');
+  const wb2 = X.read(new Uint8Array(toXlsxBytes(wb)), { type: 'array', cellDates: false, raw: true });
+  const res = M.PDC.parseWorkbook(wb2);
+  assert(res.ok, res.errors.join(' | '));
+  eq(res.records[0].feedId, '1234567890123456789', 'text id'); eq(res.records[0].provider, 'BetGenius', 'provider 1');
+  eq(res.records[1].feedId, '71234567', 'numeric id with scientific display format'); eq(res.records[1].provider, 'Sportradar', 'provider 7');
+  eq(res.records[2].id, '987654321012', 'numeric BCM Id');
+  assert(res.records.every(r => r.issue === ''), JSON.stringify(res.records.map(r => r.issue)));
+  M.PDC.acceptWorkbook(wb2, 'ids.xlsx');
+  eq(cellsOf(bodyRows()[0])[0], '30000', 'BCM ID cell');
+});
+test('identifiers', 'over-precise numeric Feed_id in a file shows the issue in the Issue column', async () => {
+  const aoa = realRows(1); aoa[1][6] = 9007199254740993;
+  M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', aoa]]), 'p.xlsx');
+  assert(/more than 15 digits/.test(cellsOf(bodyRows()[0])[C.issue]), cellsOf(bodyRows()[0])[C.issue]);
+});
+
+/* ================= 4d. Provider rules (unchanged) ================= */
+test('provider', 'prefix 1 = BetGenius; 7 and 8 = Sportradar; sr: = Sportradar; others Unknown; blank = empty', async () => {
+  const P2 = v => M.PDC.providerOf(v);
+  eq(P2('1234567'), 'BetGenius', '1'); eq(P2('71234567'), 'Sportradar', '7'); eq(P2('81234567'), 'Sportradar', '8');
+  eq(P2('sr:match:71234567'), 'Sportradar', 'sr:');
+  ['21234567', '91234567', '01234567', 'abc', 'BG-123'].forEach(v => eq(P2(v), 'Unknown', v));
+  eq(P2(''), '', 'blank');
+});
+
+/* ================= 4e. Real Excel date cells ================= */
+function serialOf(y, mo, d, h, mi, s) { return (Date.UTC(y, mo - 1, d, h || 0, mi || 0, s || 0) - Date.UTC(1899, 11, 30)) / 86400000; }
+async function roundTripDate(cellObj, opts) {
+  const X = M.XLSX;
+  const ws = X.utils.aoa_to_sheet(realRows(1));
+  ws['B2'] = cellObj;
+  const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Cloned_events_details');
+  if (opts && opts.date1904) wb.Workbook = { WBProps: { date1904: true } };
+  const wb2 = X.read(new Uint8Array(toXlsxBytes(wb)), { type: 'array', cellDates: !!(opts && opts.cellDates), raw: true });
+  return { wb2, res: M.PDC.parseWorkbook(wb2) };
+}
+test('excel dates', 'date-time cell (dd/mm/yyyy hh:mm) -> 07/12/2026 14:30', async () => {
+  const { res } = await roundTripDate({ t: 'n', v: serialOf(2026, 12, 7, 14, 30), z: 'dd/mm/yyyy hh:mm' });
+  eq(res.records[0].date, '07/12/2026 14:30', 'date'); eq(res.records[0].dateIso, '2026-12-07T14:30', 'iso');
+});
+test('excel dates', 'date-only cell -> 07/12/2026 with no time', async () => {
+  const { res } = await roundTripDate({ t: 'n', v: serialOf(2026, 12, 7), z: 'dd/mm/yyyy' });
+  eq(res.records[0].date, '07/12/2026', 'date'); eq(res.records[0].dateIso, '2026-12-07', 'iso');
+});
+test('excel dates', 'cell displayed in US format (m/d/yyyy) is still read as the real date, not re-interpreted', async () => {
+  const { res } = await roundTripDate({ t: 'n', v: serialOf(2026, 1, 13, 9, 5), z: 'm/d/yyyy h:mm' });
+  eq(res.records[0].dateIso, '2026-01-13T09:05', 'iso');
+});
+test('excel dates', 'seconds in a date cell are dropped (14:30:40 -> 14:30), same as text times', async () => {
+  const { res } = await roundTripDate({ t: 'n', v: serialOf(2026, 12, 7, 14, 30, 40), z: 'dd/mm/yyyy hh:mm:ss' });
+  eq(res.records[0].date, '07/12/2026 14:30', 'date');
+});
+test('excel dates', 'late-evening date cell keeps its day (23:59 on 31/12/2026, no timezone shift)', async () => {
+  const { res } = await roundTripDate({ t: 'n', v: serialOf(2026, 12, 31, 23, 59), z: 'dd/mm/yyyy hh:mm' });
+  eq(res.records[0].dateIso, '2026-12-31T23:59', 'iso');
+});
+test('excel dates', '1904 date-system workbook is converted correctly', async () => {
+  const wb = makeWb([['Cloned_events_details', realRows(1)]]);
+  wb.Sheets['Cloned_events_details']['B2'] = { t: 'n', v: serialOf(2026, 12, 7, 14, 30) - 1462, z: 'dd/mm/yyyy hh:mm' };
+  wb.Workbook = { WBProps: { date1904: true } };
+  const res = M.PDC.parseWorkbook(wb);
+  eq(res.records[0].dateIso, '2026-12-07T14:30', 'iso (direct)');
+  const rt = await roundTripDate({ t: 'n', v: serialOf(2026, 12, 7, 14, 30) - 1462, z: 'dd/mm/yyyy hh:mm' }, { date1904: true });
+  if (rt.wb2.Workbook && rt.wb2.Workbook.WBProps && rt.wb2.Workbook.WBProps.date1904) eq(rt.res.records[0].dateIso, '2026-12-07T14:30', 'iso (round trip)');
+});
+test('excel dates', 'date cells reach the parser as the stored serial number, never as a local-time Date object', async () => {
+  const wb = makeWb([['Cloned_events_details', realRows(1)]]);
+  wb.Sheets['Cloned_events_details']['B2'] = { t: 'n', v: serialOf(2026, 12, 7, 14, 30), z: 'dd/mm/yyyy hh:mm' };
+  const rows = M.PDC.readSheetRows(wb.Sheets['Cloned_events_details']).rows;
+  eq(typeof rows[1][1], 'number', 'stored value type'); eq(rows[1][1], serialOf(2026, 12, 7, 14, 30), 'stored value');
+});
+test('excel dates', 'time inside the local daylight-saving gap is kept (29/03/2026 02:30 stays 02:30)', async () => {
+  const { res } = await roundTripDate({ t: 'n', v: serialOf(2026, 3, 29, 2, 30), z: 'dd/mm/yyyy hh:mm' });
+  eq(res.records[0].dateIso, '2026-03-29T02:30', 'iso');
+  const { res: r2 } = await roundTripDate({ t: 'n', v: serialOf(2026, 10, 25, 2, 30), z: 'dd/mm/yyyy hh:mm' });
+  eq(r2.records[0].dateIso, '2026-10-25T02:30', 'iso (autumn change)');
+});
+test('excel dates', 'workbook read with cellDates:true (Date objects) gives the same result', async () => {
+  const { res } = await roundTripDate({ t: 'n', v: serialOf(2026, 12, 7, 14, 30), z: 'dd/mm/yyyy hh:mm' }, { cellDates: true });
+  eq(res.records[0].date, '07/12/2026 14:30', 'date');
+});
+test('excel dates', 'text start_time and date-cell start_time in the same file both parse', async () => {
+  const X = M.XLSX;
+  const ws = X.utils.aoa_to_sheet(realRows(2));
+  ws['B3'] = { t: 'n', v: serialOf(2026, 12, 8, 20, 0), z: 'dd/mm/yyyy hh:mm' };
+  const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Cloned_events_details');
+  const res = M.PDC.parseWorkbook(X.read(new Uint8Array(toXlsxBytes(wb)), { type: 'array', raw: true }));
+  eq(res.records[0].date, '07/12/2026 18:00', 'text'); eq(res.records[1].date, '08/12/2026 20:00', 'cell');
+});
+
+/* ================= 5. Empty rows ================= */
+test('empty rows', 'blank, whitespace-only and trailing rows are skipped and counted', async () => {
+  const aoa = sampleRows();
+  aoa.splice(2, 0, ['', '', '', '', '', '', '', '', '']);
+  aoa.splice(3, 0, ['   ', '\u00A0', '', '\t', '', '', '', '', '']);
+  aoa.push([], ['', ''], ['', '', '', '', '', '', '', '', '']);
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', aoa]]));
+  assert(res.ok, res.errors.join(' | ')); eq(res.records.length, 3, 'records'); assert(res.skippedEmpty >= 3, 'skippedEmpty=' + res.skippedEmpty);
+  eq(JSON.stringify(res.records.map(r => r.id)), JSON.stringify(['1001', '1002', '1003']), 'ids in order');
+});
+test('empty rows', 'a row with data only in an unrecognised column counts as empty', async () => {
+  const aoa = sampleRows().map(r => r.concat(['extra']));
+  aoa.splice(2, 0, ['', '', '', '', '', '', '', '', '', 'note only']);
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', aoa]]));
+  assert(res.ok); eq(res.records.length, 3, 'records'); eq(res.skippedEmpty, 1, 'skipped');
+});
+test('empty rows', 'a partly filled row is kept and its gaps are reported', async () => {
+  const aoa = sampleRows(); aoa.push(['', '', '', 'France', 'Pro A', '', '', '', '']);
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', aoa]]));
+  eq(res.records.length, 4, 'records'); const r = res.records[3];
+  assert(/Missing BCM ID/.test(r.issue) && /Missing start_time/.test(r.issue), r.issue);
+});
+test('empty rows', 'a sheet with only empty data rows is rejected', async () => {
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', [HEADERS, ['', '', ''], []]]]));
+  assert(!res.ok && /no data rows/i.test(res.errors[0]), JSON.stringify(res.errors));
+});
+
+/* ================= 6. Record count ================= */
+test('count', '250 generated rows -> 250 records, shown in "Records detected"', async () => {
+  const aoa = [HEADERS];
+  for (let i = 0; i < 250; i++) aoa.push(row(String(5000 + i), '01/03/2026 18:00', 'Spain', 'ACB', String(70000000 + i), 'A' + i + ' - B' + i, 'A' + i + ' - B' + i));
+  const res = M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', aoa]]), 'big.xlsx');
+  assert(res.ok); eq(res.records.length, 250, 'records'); eq(text('pdc-count'), '250', 'count text');
+  eq(bodyRows().length, 250, 'rendered rows');
+});
+function bigRows(n) {
+  const aoa = [HEADERS];
+  for (let i = 0; i < n; i++) aoa.push(row(String(9000 + i), '01/03/2026 18:00', 'Spain', 'ACB', String(70000000 + i), 'A' + i + ' - B' + i, 'A' + i + ' - B' + i));
+  return aoa;
+}
+test('display limit', 'default display limit is 5000', async () => { eq(M.PDC.MAX_RENDER_ROWS, 5000, 'MAX_RENDER_ROWS'); });
+test('display limit', '6200 records: all kept, 5000 displayed, truncation clearly shown', async () => {
+  const res = M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', bigRows(6200)]]), 'huge.xlsx');
+  assert(res.ok); eq(M.PDC.records.length, 6200, 'records kept'); eq(text('pdc-count'), '6200', 'records detected');
+  const data = bodyRows().filter(r => !r.classList.contains('pdc-truncated-row'));
+  eq(data.length, 5000, 'data rows displayed');
+  const note = M.doc.querySelector('#pdc-tbody tr.pdc-truncated-row'); assert(note, 'truncation row missing');
+  assert(/first 5000 of 6200/.test(note.textContent) && /remaining 1200/.test(note.textContent), note.textContent);
+  const banner = M.doc.getElementById('pdc-truncated');
+  assert(banner.classList.contains('show') && /first 5000 of 6200/.test(banner.textContent) && /All 6200 records/.test(banner.textContent), banner.textContent);
+  assert(/Total records:\s*6200/.test(text('pdc-summary')) && /Displayed:\s*5000\s*of\s*6200/.test(text('pdc-summary')), text('pdc-summary'));
+  eq(cellsOf(data[4999])[0], String(9000 + 4999), 'last displayed id');
+  eq(M.PDC.records[6199].id, String(9000 + 6199), 'last record kept');
+});
+test('display limit', 'Check Events verifies all 6200 records, including the 1200 beyond the display limit', async () => {
+  // bigRows(): Spain / ACB, BCM event "Ai - Bi", Sportradar feed. Map every provider team to itself.
+  const teams = [];
+  for (let i = 0; i < 6200; i++) {
+    teams.push(team('Basketball', 'Spain', 'ACB', 'A' + i, 'A' + i, ''));
+    teams.push(team('Basketball', 'Spain', 'ACB', 'B' + i, 'B' + i, ''));
+  }
+  // make the last (non-displayed) record wrong on purpose
+  teams[2 * 6199 + 1] = team('Basketball', 'Spain', 'ACB', 'Someone Else', 'B6199', '');
+  M.PDC.setMappings([league('Basketball', 'Spain', 'ACB')], teams, 'test');
+  try {
+    const out = await M.PDC.checkEvents();
+    assert(out.ok, out.error);
+    eq(out.counts.total, 6200, 'checked'); eq(out.counts.Correct, 6199, 'correct'); eq(out.counts.Critical, 1, 'critical');
+    assert(M.PDC.records.every(r => r.status !== 'Pending'), 'a record was left Pending');
+    eq(M.PDC.records[6199].status, 'Critical', 'record 6200 (not displayed) was verified');
+    assert(/Total checked:\s*6200/.test(text('pdc-summary')), text('pdc-summary'));
+    eq(cellsOf(bodyRows()[0])[C.id], String(9000 + 6199), 'Critical sorted to the top although it was row 6200');
+    eq(bodyRows().filter(r => !r.classList.contains('pdc-truncated-row')).length, 5000, 'still 5000 displayed');
+  } finally { M.PDC.mappings = null; }
+});
+test('display limit', 'with a lowered limit the cut-off follows the setting; records are unaffected', async () => {
+  const saved = M.PDC.MAX_RENDER_ROWS;
+  try {
+    M.PDC.MAX_RENDER_ROWS = 10;
+    M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', bigRows(25)]]), 'b.xlsx');
+    eq(M.PDC.records.length, 25, 'records'); eq(bodyRows().filter(r => !r.classList.contains('pdc-truncated-row')).length, 10, 'displayed');
+    assert(/first 10 of 25/.test(M.doc.getElementById('pdc-truncated').textContent), 'banner');
+  } finally { M.PDC.MAX_RENDER_ROWS = saved; }
+});
+test('display limit', 'no truncation notice when records fit (5000 exactly)', async () => {
+  M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', bigRows(5000)]]), 'c.xlsx');
+  eq(bodyRows().length, 5000, 'rows'); eq(M.doc.querySelectorAll('#pdc-tbody tr.pdc-truncated-row').length, 0, 'note row');
+  assert(!M.doc.getElementById('pdc-truncated').classList.contains('show'), 'banner shown');
+  assert(!/Displayed:/.test(text('pdc-summary')), text('pdc-summary'));
+});
+test('count', 'Excel-numeric Id and Feed_id are read as plain digits', async () => {
+  const aoa = sampleRows(); aoa[1][0] = 1001; aoa[1][6] = 71234567;
+  const res = M.PDC.parseWorkbook(makeWb([['Cloned_events_details', aoa]]));
+  eq(res.records[0].id, '1001', 'id'); eq(res.records[0].feedId, '71234567', 'feed id'); eq(res.records[0].provider, 'Sportradar', 'provider');
+});
+
+/* ================= 7. Rendering ================= */
+test('render', 'before checking: each record renders one row with the eight cells in order and result Pending', async () => {
+  M.PDC.mappings = null;
+  M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', sampleRows()]]), 'clone.xlsx');
+  const rs = bodyRows(); eq(rs.length, 3, 'rows');
+  const c = cellsOf(rs[0]);
+  eq(c.length, 8, 'cells');
+  eq(JSON.stringify(c.slice(0, 7)), JSON.stringify(['1001', 'ACB', 'Spain', 'Real Madrid - FC Barcelona', 'Real Madrid - Barcelona', 'Sportradar', 'Pending']), 'row 1');
+  eq(c[C.issue], '', 'no issue');
+  eq(cellsOf(rs[1])[C.provider], 'BetGenius', 'BG provider'); eq(cellsOf(rs[2])[C.provider], 'Sportradar', 'sr: provider');
+  assert(bodyRows().every(r => cellsOf(r)[C.result] === 'Pending'), 'all Pending');
+});
+test('render', 'summary shows total and pending counts', async () => {
+  const s = text('pdc-summary'); assert(/Total records:\s*3/.test(s) && /Pending:\s*3/.test(s), s);
+});
+test('render', 'file name is displayed and Check Events is enabled after a valid file', async () => {
+  eq(text('pdc-filename'), 'clone.xlsx', 'filename'); assert(!M.doc.getElementById('pdc-check').disabled, 'button enabled');
+});
+test('render', 'blocker: with no development key configured, Check Events checks nothing and records stay Pending', async () => {
+  M.PDC.mappings = null;
+  const calls = []; M.PDC.fetchImpl = (u) => { calls.push(u); return Promise.reject(new Error('must not be called')); };
+  try {
+    const out = await M.PDC.checkEvents();
+    assert(!out.ok && /No development publishable key/.test(out.error), JSON.stringify(out));
+    eq(calls.length, 0, 'network calls');
+    assert(bodyRows().every(r => cellsOf(r)[C.result] === 'Pending'), 'all Pending');
+    assert(/were not checked/.test(text('pdc-message')) && /remain Pending/.test(text('pdc-message')), text('pdc-message'));
+    assert(!M.doc.getElementById('pdc-check').disabled, 'button re-enabled');
+  } finally { M.PDC.fetchImpl = null; }
+});
+test('render', 'cell text is HTML-escaped (no markup injection from the file)', async () => {
+  const aoa = sampleRows(); aoa[1][8] = '<img src=x onerror="window.__pdcXss=1">Team A - Team B';
+  M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', aoa]]), 'x.xlsx');
+  eq(M.doc.querySelectorAll('#pdc-tbody img').length, 0, 'img elements'); assert(!M.win.__pdcXss, 'script ran');
+  assert(cellsOf(bodyRows()[0])[C.bcmEvent].indexOf('<img') === 0, 'raw text shown');
+});
+test('render', 'unknown provider and empty fields render as Unknown / dash', async () => {
+  const aoa = sampleRows(); aoa[1][6] = '9000123'; aoa[1][3] = '';
+  M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', aoa]]), 'x.xlsx');
+  const c = cellsOf(bodyRows()[0]); eq(c[C.provider], 'Unknown', 'provider'); eq(c[C.country], '\u2014', 'empty country');
+});
+test('render', 'rejected file clears the table, shows the error and disables Check Events', async () => {
+  M.PDC.acceptWorkbook(makeWb([['Wrong', sampleRows()]]), 'wrong.xlsx');
+  eq(text('pdc-count'), '\u2013', 'count'); assert(M.doc.getElementById('pdc-check').disabled, 'disabled');
+  assert(/not accepted/.test(text('pdc-message')), text('pdc-message')); assert(/No records/.test(bodyRows()[0].textContent), 'placeholder');
+  eq(text('pdc-filename'), 'wrong.xlsx', 'filename still shown');
+});
+
+/* ================= 7b. Verification ================= */
+let _id = 1;
+function league(sport, country, comp) { return { id: _id++, sport, country, bcm_competition: comp, betradar: comp, betgenius: comp }; }
+function team(sport, country, comp, bcmTeam, brTeam, bgTeam) {
+  return { id: _id++, sport, country, bcm_competition: comp, bcm_team: bcmTeam, betradar_team: brTeam || 'N/A', bg_team: bgTeam || 'N/A' };
+}
+function baseMappings() {
+  return {
+    leagues: [league('Basketball', 'Spain', 'ACB'), league('Basketball', 'Spain', 'LEB Oro'), league('Ice Hockey', 'Spain', 'ACB'),
+              league('Football', 'England', 'Premier League'), league('Football', 'Kazakhstan', 'Premier League')],
+    teams: [
+      team('Basketball', 'Spain', 'ACB', 'Real Madrid', 'Real Madrid', 'Real Madrid CF'),
+      team('Basketball', 'Spain', 'ACB', 'Barcelona', 'FC Barcelona', 'Barça'),
+      team('Basketball', 'Spain', 'ACB', 'Valencia', 'Valencia Basket', 'Valencia BC'),
+      team('Basketball', 'Spain', 'ACB', 'Paris-Levallois', 'Paris-Levallois', ''),
+      team('Basketball', 'Spain', 'ACB', 'N/A', 'Ghost Team', ''),                       // mapping row without a BCM team
+      // the SAME provider name "United" in two competitions -> different BCM teams
+      team('Basketball', 'Spain', 'ACB', 'United ACB', 'United', 'United'),
+      team('Basketball', 'Spain', 'LEB Oro', 'United LEB', 'United', 'United'),
+      team('Basketball', 'Spain', 'LEB Oro', 'Oviedo', 'Oviedo CB', ''),
+      team('Ice Hockey', 'Spain', 'ACB', 'Real Madrid Hockey', 'Real Madrid', ''),
+      team('Football', 'England', 'Premier League', 'Arsenal', 'Arsenal FC', ''),
+      team('Football', 'England', 'Premier League', 'Chelsea', 'Chelsea FC', ''),
+      team('Football', 'Kazakhstan', 'Premier League', 'Astana', 'Arsenal FC', ''),        // same provider name, other country
+      team('Football', 'Kazakhstan', 'Premier League', 'Kairat', 'Chelsea FC', '')
+    ]
+  };
+}
+const IDX = () => { const m = baseMappings(); return M.PDC.buildIndex(m.leagues, m.teams); };
+function rec(o) {
+  return Object.assign({ id: '1', sport: 'Basketball', region: 'Spain', competition: 'ACB', feedId: '71234567',
+                         mappedFeedEvent: 'Real Madrid - FC Barcelona', bcmEventName: 'Real Madrid - Barcelona' }, o || {});
+}
+const V = o => M.PDC.verifyRecord(rec(o), IDX());
+
+test('verify', 'correct mapping (Sportradar, betradar_team) -> Correct', async () => {
+  const v = V(); eq(v.result, 'Correct', 'result'); eq(v.issue, '', 'issue');
+});
+test('verify', 'correct mapping (BetGenius, bg_team) -> Correct; Sportradar names do not count for BetGenius', async () => {
+  eq(V({ feedId: '1234567', mappedFeedEvent: 'Real Madrid CF - Barça' }).result, 'Correct', 'bg names');
+  const v = V({ feedId: '1234567', mappedFeedEvent: 'Real Madrid - FC Barcelona' });
+  eq(v.result, 'High', 'sr names under BG'); assert(/Unmapped Team: BetGenius away team "FC Barcelona" has no bg_team mapping/.test(v.issue), v.issue);
+});
+test('verify', 'sr: prefix and prefix 8 use betradar_team', async () => {
+  eq(V({ feedId: 'sr:match:71234567' }).result, 'Correct', 'sr:'); eq(V({ feedId: '81234567' }).result, 'Correct', '8');
+});
+test('verify', 'reversed home/away -> Critical, Home/Away Reversed', async () => {
+  const v = V({ mappedFeedEvent: 'FC Barcelona - Real Madrid' });
+  eq(v.result, 'Critical', 'result'); assert(/^Home\/Away Reversed/.test(v.issue), v.issue);
+});
+test('verify', 'team mismatch -> Critical, Team Mismatch names both teams', async () => {
+  const v = V({ mappedFeedEvent: 'Real Madrid - Valencia Basket' });
+  eq(v.result, 'Critical', 'result');
+  assert(/Team Mismatch: Sportradar away team "Valencia Basket" is mapped to BCM team "Valencia", but the BCM event has "Barcelona"/.test(v.issue), v.issue);
+});
+test('verify', 'both teams mismatched -> Critical with two findings', async () => {
+  const v = V({ bcmEventName: 'Oviedo - United LEB' });
+  eq(v.result, 'Critical', 'result'); eq((v.issue.match(/Team Mismatch/g) || []).length, 2, v.issue);
+});
+test('verify', 'unmapped provider team -> High, provider team name listed', async () => {
+  const v = V({ mappedFeedEvent: 'Real Madrid - Unicaja Malaga' });
+  eq(v.result, 'High', 'result'); assert(/Unmapped Team: Sportradar away team "Unicaja Malaga"/.test(v.issue), v.issue);
+  eq(v.details.unmappedTeams.length, 1, 'unmapped list'); eq(v.details.unmappedTeams[0].providerTeam, 'Unicaja Malaga', 'name');
+  eq(v.details.unmappedTeams[0].column, 'betradar_team', 'column');
+});
+test('verify', 'both teams unmapped -> High, both names listed', async () => {
+  const v = V({ mappedFeedEvent: 'Team X - Team Y' });
+  eq(v.result, 'High', 'result'); eq(JSON.stringify(v.details.unmappedTeams.map(u => u.providerTeam)), '["Team X","Team Y"]', 'names');
+});
+test('verify', 'a mapping row with bcm_team N/A does not resolve -> Unmapped', async () => {
+  const v = V({ mappedFeedEvent: 'Ghost Team - FC Barcelona' }); eq(v.result, 'High', 'result');
+});
+test('verify', 'one side on the wrong slot + other side unmapped -> Critical (conclusive error)', async () => {
+  const v = V({ mappedFeedEvent: 'FC Barcelona - Unknown Club' });
+  eq(v.result, 'Critical', 'result'); assert(/Home\/Away Reversed/.test(v.issue) && /Unmapped Team/.test(v.issue), v.issue);
+});
+test('verify', 'league not found -> High; teams are NOT resolved against another league', async () => {
+  const v = V({ competition: 'Liga Endesa' });
+  eq(v.result, 'High', 'result'); assert(/^League Not Found: no League Mapper league for Spain \/ Liga Endesa \(Basketball\)/.test(v.issue), v.issue);
+  eq(v.details.unmappedTeams.length, 0, 'no team lookup without a league');
+});
+test('verify', 'unknown provider prefix -> Needs Review with reason', async () => {
+  const v = V({ feedId: '91234567' }); eq(v.result, 'Needs Review', 'result'); assert(/Unknown provider: Feed_id "91234567"/.test(v.issue), v.issue);
+  const v2 = V({ feedId: '' }); eq(v2.result, 'Needs Review', 'blank'); assert(/Missing Feed_id/.test(v2.issue), v2.issue);
+  eq(V({ feedId: '7.12345E+15' }).result, 'Needs Review', 'scientific notation');
+});
+test('verify', 'invalid event format -> Needs Review with reason (never guessed)', async () => {
+  const cases = [
+    [{ mappedFeedEvent: 'Real Madrid vs FC Barcelona' }, /MappedFeedEvent has no "-" separator/],
+    [{ mappedFeedEvent: 'Real Madrid - FC Barcelona - Extra' }, /contains 2 " - " separators/],
+    [{ mappedFeedEvent: 'Real Madrid - ' }, /MappedFeedEvent (has an empty team name|has no "-" separator)/],
+    [{ mappedFeedEvent: 'Real Madrid-FC Barcelona' }, /no "-" separator/],
+    [{ mappedFeedEvent: '' }, /MappedFeedEvent is empty/],
+    [{ bcmEventName: 'Real Madrid v Barcelona' }, /Invalid BCM event/]
+  ];
+  cases.forEach(([o, re]) => { const v = V(o); eq(v.result, 'Needs Review', JSON.stringify(o)); assert(re.test(v.issue), JSON.stringify(o) + ' -> ' + v.issue); });
+});
+test('verify', 'hyphen inside a team name (no spaces) is not a separator', async () => {
+  eq(V({ mappedFeedEvent: 'Paris-Levallois - FC Barcelona', bcmEventName: 'Paris-Levallois - Barcelona' }).result, 'Correct', 'result');
+});
+test('verify', 'missing sport/country/competition -> Needs Review', async () => {
+  const v = V({ region: '' }); eq(v.result, 'Needs Review', 'result'); assert(/Missing region_name/.test(v.issue), v.issue);
+});
+test('verify', 'duplicate provider team names across competitions resolve only within the matched league', async () => {
+  eq(V({ competition: 'LEB Oro', mappedFeedEvent: 'United - Oviedo CB', bcmEventName: 'United LEB - Oviedo' }).result, 'Correct', 'LEB');
+  const v = V({ competition: 'ACB', mappedFeedEvent: 'United - FC Barcelona', bcmEventName: 'United LEB - Barcelona' });
+  eq(v.result, 'Critical', 'ACB United is "United ACB"'); assert(/"United ACB"/.test(v.issue), v.issue);
+  eq(V({ competition: 'ACB', mappedFeedEvent: 'United - FC Barcelona', bcmEventName: 'United ACB - Barcelona' }).result, 'Correct', 'ACB');
+});
+test('verify', 'same competition name in two countries: country decides the league', async () => {
+  const base = { sport: 'Football', competition: 'Premier League', mappedFeedEvent: 'Arsenal FC - Chelsea FC' };
+  eq(V(Object.assign({ region: 'England', bcmEventName: 'Arsenal - Chelsea' }, base)).result, 'Correct', 'England');
+  eq(V(Object.assign({ region: 'Kazakhstan', bcmEventName: 'Astana - Kairat' }, base)).result, 'Correct', 'Kazakhstan');
+  eq(V(Object.assign({ region: 'Kazakhstan', bcmEventName: 'Arsenal - Chelsea' }, base)).result, 'Critical', 'wrong country teams');
+});
+test('verify', 'country and competition matching: case and spacing ignored; different country or sport -> League Not Found', async () => {
+  eq(V({ region: '  spain ', competition: 'acb', sport: 'basketball' }).result, 'Correct', 'case/space');
+  eq(V({ region: 'Portugal' }).result, 'High', 'other country');
+  eq(V({ competition: 'ACB Women' }).result, 'High', 'other competition');
+  eq(V({ sport: 'Ice-Hockey', bcmEventName: 'Real Madrid Hockey - Barcelona' }).result, 'High', 'ice hockey league has no FC Barcelona mapping');
+  const h = V({ sport: 'icehockey', mappedFeedEvent: 'Real Madrid - FC Barcelona', bcmEventName: 'Real Madrid Hockey - Barcelona' });
+  assert(/Unmapped Team: Sportradar away team "FC Barcelona"/.test(h.issue), 'sport spelling normalised to Ice Hockey league: ' + h.issue);
+});
+test('verify', 'no fuzzy matching: near-miss names are Unmapped, never approved', async () => {
+  ['Real Madrid B', 'Real Madri', 'Real-Madrid'].forEach(n => eq(V({ mappedFeedEvent: n + ' - FC Barcelona' }).result, 'High', n));
+  eq(V({ feedId: '1234567', mappedFeedEvent: 'Real Madrid CF - Barca' }).result, 'High', 'accent is significant (Barça vs Barca)');
+  eq(V({ mappedFeedEvent: 'real  madrid - fc barcelona' }).result, 'Correct', 'case and inner spacing only');
+  eq(V({ bcmEventName: 'Real Madrid - Barcelona B' }).result, 'Critical', 'BCM side compared exactly too');
+});
+test('verify', 'ambiguous team mapping (one provider name -> two BCM teams) -> Needs Review', async () => {
+  const m = baseMappings(); m.teams.push(team('Basketball', 'Spain', 'ACB', 'Barcelona B', 'FC Barcelona', ''));
+  const v = M.PDC.verifyRecord(rec(), M.PDC.buildIndex(m.leagues, m.teams));
+  eq(v.result, 'Needs Review', 'result'); assert(/Ambiguous mapping/.test(v.issue) && /Barcelona, Barcelona B/.test(v.issue), v.issue);
+});
+test('verify', 'duplicate identical mapping rows are not ambiguous', async () => {
+  const m = baseMappings(); m.teams.push(team('Basketball', 'Spain', 'ACB', 'Barcelona', 'FC Barcelona', ''));
+  eq(M.PDC.verifyRecord(rec(), M.PDC.buildIndex(m.leagues, m.teams)).result, 'Correct', 'result');
+});
+test('verify', 'two leagues with the same sport/country/competition -> Needs Review', async () => {
+  const m = baseMappings(); m.leagues.push(league('Basketball', 'Spain', 'ACB'));
+  const v = M.PDC.verifyRecord(rec(), M.PDC.buildIndex(m.leagues, m.teams));
+  eq(v.result, 'Needs Review', 'result'); assert(/Ambiguous league: 2/.test(v.issue), v.issue);
+});
+test('verify', 'both provider teams resolving to the same BCM team -> Needs Review', async () => {
+  const m = baseMappings(); m.teams.push(team('Basketball', 'Spain', 'ACB', 'Real Madrid', 'Madrid Alias', ''));
+  const v = M.PDC.verifyRecord(rec({ mappedFeedEvent: 'Real Madrid - Madrid Alias' }), M.PDC.buildIndex(m.leagues, m.teams));
+  eq(v.result, 'Needs Review', 'result');
+});
+test('verify', 'verification never changes the mapping data', async () => {
+  const m = baseMappings(); const before = JSON.stringify(m);
+  const idx = M.PDC.buildIndex(m.leagues, m.teams);
+  M.PDC.verifyAll([rec(), rec({ mappedFeedEvent: 'X - Y' }), rec({ competition: 'Nope' })], idx);
+  eq(JSON.stringify(m), before, 'mappings mutated');
+});
+
+/* ---- results UI after Check Events ---- */
+function verifyRows() {
+  // row(id, start, region, comp, feed, mapped, bcm, sport)
+  return [HEADERS,
+    row('C1', '07/12/2026 18:00', 'Spain', 'ACB', '71', 'Real Madrid - FC Barcelona', 'Real Madrid - Barcelona'),       // Correct
+    row('N1', '07/12/2026 18:00', 'Spain', 'ACB', '91', 'Real Madrid - FC Barcelona', 'Real Madrid - Barcelona'),       // Needs Review
+    row('H1', '07/12/2026 18:00', 'Spain', 'Liga X', '71', 'Real Madrid - FC Barcelona', 'Real Madrid - Barcelona'),    // High (league)
+    row('K1', '07/12/2026 18:00', 'Spain', 'ACB', '71', 'FC Barcelona - Real Madrid', 'Real Madrid - Barcelona'),       // Critical
+    row('H2', '07/12/2026 18:00', 'Spain', 'ACB', '11', 'Real Madrid CF - Brand New Club', 'Real Madrid - Barcelona'),  // High (unmapped)
+    row('C2', '07/12/2026 18:00', 'Spain', 'ACB', '11', 'Real Madrid CF - Barça', 'Real Madrid - Barcelona')            // Correct
+  ];
+}
+test('results', 'Check Events: results sorted Critical, High, Needs Review, Correct; summary counts', async () => {
+  const m = baseMappings(); M.PDC.setMappings(m.leagues, m.teams, 'test');
+  try {
+    M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', verifyRows()]]), 'v.xlsx');
+    const out = await M.PDC.checkEvents(); assert(out.ok, out.error);
+    const ids = bodyRows().map(r => cellsOf(r)[C.id]);
+    eq(JSON.stringify(ids), JSON.stringify(['K1', 'H1', 'H2', 'N1', 'C1', 'C2']), 'order');
+    const res = bodyRows().map(r => cellsOf(r)[C.result]);
+    eq(JSON.stringify(res), JSON.stringify(['Critical', 'High', 'High', 'Needs Review', 'Correct', 'Correct']), 'results');
+    const s = text('pdc-summary');
+    assert(/Total checked:\s*6/.test(s) && /Correct:\s*2/.test(s) && /Critical:\s*1/.test(s) && /High:\s*2/.test(s) && /Needs Review:\s*1/.test(s), s);
+    eq(M.PDC.records.map(r => r.id).join(','), 'C1,N1,H1,K1,H2,C2', 'records keep file order (only the display is sorted)');
+  } finally { M.PDC.mappings = null; }
+});
+test('results', 'unmapped provider team is shown clearly in the Issue cell; provider names displayed', async () => {
+  const tr = bodyRows().find(r => cellsOf(r)[C.id] === 'H2');
+  assert(/Unmapped BetGenius team: Brand New Club \(away\)/.test(cellsOf(tr)[C.issue]), cellsOf(tr)[C.issue]);
+  eq(tr.querySelector('.unmapped b').textContent, 'Brand New Club', 'bold provider team');
+  eq(cellsOf(tr)[C.provider], 'BetGenius', 'provider'); eq(cellsOf(bodyRows()[0])[C.provider], 'Sportradar', 'provider SR');
+});
+test('results', 'loading a new file clears previous results back to Pending', async () => {
+  M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', sampleRows()]]), 'new.xlsx');
+  assert(bodyRows().every(r => cellsOf(r)[C.result] === 'Pending'), 'Pending'); assert(/Pending:\s*3/.test(text('pdc-summary')), text('pdc-summary'));
+});
+
+/* ---- League Mapper loader (fake network; nothing leaves the test) ---- */
+function fakeResponse(status, body) {
+  return { ok: status >= 200 && status < 300, status, json: () => Promise.resolve(body), text: () => Promise.resolve(typeof body === 'string' ? body : JSON.stringify(body)) };
+}
+async function withConfig(cfg, fn) {
+  const saved = M.win.PDC_CONFIG; M.win.PDC_CONFIG = cfg;
+  try { return await fn(); } finally { M.win.PDC_CONFIG = saved; M.PDC.fetchImpl = null; M.PDC.mappings = null; }
+}
+const DEV = 'https://fjmnvmrciyjnovtkrwlb.supabase.co';
+test('loader', 'reads leagues and teams from the dev project with GET only, publishable key, paged, needed columns only', async () => {
+  await withConfig({ supabaseUrl: DEV, publishableKey: 'sb_publishable_TESTONLY' }, async () => {
+    const savedPage = M.PDC.PAGE_SIZE; M.PDC.PAGE_SIZE = 2;
+    const m = baseMappings(); const calls = [];
+    M.PDC.fetchImpl = (url, opt) => {
+      calls.push({ url, opt });
+      const table = /\/rest\/v1\/(\w+)\?/.exec(url)[1], off = +/offset=(\d+)/.exec(url)[1];
+      const all = table === 'leagues' ? m.leagues : m.teams;
+      return Promise.resolve(fakeResponse(200, all.slice(off, off + 2)));
+    };
+    try {
+      const got = await M.PDC.loadMappings();
+      eq(got.leagues.length, m.leagues.length, 'leagues'); eq(got.teams.length, m.teams.length, 'teams');
+      assert(calls.every(c => c.opt.method === 'GET'), 'non-GET call');
+      assert(calls.every(c => c.url.indexOf(DEV + '/rest/v1/') === 0), 'not the dev project');
+      assert(calls.every(c => c.opt.headers.apikey === 'sb_publishable_TESTONLY'), 'apikey header');
+      assert(calls.every(c => c.opt.headers.Authorization === 'Bearer test-access-token'), 'Authorization must carry the user access token');
+      assert(calls.every(c => c.opt.headers.Authorization.indexOf('sb_publishable_') === -1), 'publishable key used as bearer token');
+      assert(calls.some(c => /teams\?select=id,sport,country,bcm_competition,bcm_team,betradar_team,bg_team&/.test(c.url)), 'team columns');
+      assert(calls.filter(c => /\/teams\?/.test(c.url)).length === Math.ceil((m.teams.length + 1) / 2), 'paged requests');
+    } finally { M.PDC.PAGE_SIZE = savedPage; }
+  });
+});
+test('loader', 'production project is refused without any request', async () => {
+  await withConfig({ supabaseUrl: 'https://ywfvifcityihcfvyeisd.supabase.co', publishableKey: 'sb_publishable_TESTONLY' }, async () => {
+    let n = 0; M.PDC.fetchImpl = () => { n++; return Promise.resolve(fakeResponse(200, [])); };
+    let err = null; try { await M.PDC.loadMappings(); } catch (e) { err = e; }
+    assert(err && /production League Mapper project is not allowed/.test(err.message), err && err.message); eq(n, 0, 'requests');
+  });
+});
+test('loader', 'secret / service-role keys are refused; only a publishable key is accepted', async () => {
+  const fakeJwt = role => 'eyJhbGciOiJIUzI1NiJ9.' + btoa(JSON.stringify({ role })).replace(/=+$/, '') + '.sig';
+  const cases = [['sb_secret_abc', /secret \/ service-role/], [fakeJwt('service_role'), /role "service_role"/], ['plainkey', /not a Supabase publishable key/], ['', /No development publishable key/]];
+  for (const [key, re] of cases) {
+    eq(M.PDC.checkSourceConfig({ url: DEV, key }).length > 0, true, 'refused: ' + key);
+    assert(re.test(M.PDC.checkSourceConfig({ url: DEV, key })), key + ' -> ' + M.PDC.checkSourceConfig({ url: DEV, key }));
+  }
+  eq(M.PDC.checkSourceConfig({ url: DEV, key: 'sb_publishable_ok' }), '', 'publishable accepted');
+  eq(M.PDC.checkSourceConfig({ url: DEV, key: fakeJwt('anon') }), '', 'legacy anon JWT accepted');
+  assert(/https/.test(M.PDC.checkSourceConfig({ url: 'http://fjmnvmrciyjnovtkrwlb.supabase.co', key: 'sb_publishable_ok' })), 'http refused');
+});
+test('loader', 'expired token (401) with failed refresh: clear "session expired" error, no further request', async () => {
+  await withConfig({ supabaseUrl: DEV, publishableKey: 'sb_publishable_TESTONLY' }, async () => {
+    let n = 0; M.PDC.fetchImpl = () => { n++; return Promise.resolve(fakeResponse(401, '{"message":"JWT expired"}')); };
+    let err = null; try { await M.PDC.loadMappings(); } catch (e) { err = e; }
+    assert(err && /session has expired/.test(err.message), err && err.message);
+    eq(n, 2, 'one request per table, no retry without a fresh token');
+  });
+});
+test('loader', '401 then successful refresh: request is retried once with the NEW token', async () => {
+  await withConfig({ supabaseUrl: DEV, publishableKey: 'sb_publishable_TESTONLY' }, async () => {
+    const a = stubAuth('active', 'old-token'); a.handleUnauthorized = () => Promise.resolve('new-token'); M.PDC.attachAuth(a);
+    const m = baseMappings(); const seen = [];
+    M.PDC.fetchImpl = (url, opt) => { seen.push(opt.headers.Authorization); return Promise.resolve(opt.headers.Authorization === 'Bearer old-token' ? fakeResponse(401, '{}') : fakeResponse(200, /leagues/.test(url) ? m.leagues : m.teams)); };
+    try {
+      const got = await M.PDC.loadMappings();
+      eq(got.leagues.length, m.leagues.length, 'loaded after refresh');
+      eq(seen.filter(h => h === 'Bearer new-token').length, 2, 'retried with new token');
+    } finally { M.PDC.attachAuth(stubAuth('active')); }
+  });
+});
+test('loader', 'active user but RLS returns no rows: verification refuses to run on empty mappings', async () => {
+  await withConfig({ supabaseUrl: DEV, publishableKey: 'sb_publishable_TESTONLY' }, async () => {
+    M.PDC.fetchImpl = () => Promise.resolve(fakeResponse(200, []));
+    let err = null; try { await M.PDC.loadMappings(); } catch (e) { err = e; }
+    assert(err && /No League Mapper data was returned/.test(err.message), err && err.message);
+  });
+});
+test('loader', 'RLS / permission refusal (403) and missing table (404) give clear messages; records stay Pending', async () => {
+  await withConfig({ supabaseUrl: DEV, publishableKey: 'sb_publishable_TESTONLY' }, async () => {
+    M.PDC.fetchImpl = url => Promise.resolve(/leagues/.test(url) ? fakeResponse(403, '{"code":"42501","message":"permission denied"}') : fakeResponse(200, []));
+    let err = null; try { await M.PDC.loadMappings(); } catch (e) { err = e; }
+    assert(err && /refused read access to "leagues"/.test(err.message) && /Row Level Security/.test(err.message), err && err.message);
+    M.PDC.fetchImpl = url => Promise.resolve(/teams/.test(url) ? fakeResponse(404, '{"code":"PGRST205"}') : fakeResponse(200, []));
+    err = null; try { await M.PDC.loadMappings(); } catch (e) { err = e; }
+    assert(err && /Table "teams" does not exist in the development project/.test(err.message), err && err.message);
+    M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', sampleRows()]]), 'rls.xlsx');
+    const out = await M.PDC.checkEvents();
+    assert(!out.ok, 'should fail'); assert(M.PDC.records.every(r => r.status === 'Pending'), 'Pending');
+  });
+});
+test('loader', 'mappings are loaded once and reused by later checks', async () => {
+  await withConfig({ supabaseUrl: DEV, publishableKey: 'sb_publishable_TESTONLY' }, async () => {
+    const m = baseMappings(); let n = 0;
+    M.PDC.fetchImpl = url => { n++; return Promise.resolve(fakeResponse(200, /leagues/.test(url) ? m.leagues : m.teams)); };
+    M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', verifyRows()]]), 'v.xlsx');
+    assert((await M.PDC.checkEvents()).ok, 'first'); const first = n;
+    assert((await M.PDC.checkEvents()).ok, 'second'); eq(n, first, 'requests on second check');
+    eq(first, 2, 'one request per table');
+  });
+});
+
+/* ================= 7c. Authentication (real PDC_AUTH, fake network) ================= */
+const AKEY = 'sb_publishable_TESTONLY';
+function authEnv(opts) {
+  opts = opts || {};
+  const calls = [];
+  const store = {}; const storage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+  const loc = { hash: opts.hash || '', pathname: '/priority-datafeed-check.html', search: '' };
+  const hist = { urls: [], replaceState(s, t, u) { this.urls.push(u); loc.hash = ''; } };
+  let nowMs = opts.now || Date.UTC(2026, 11, 7, 12, 0, 0);
+  const clock = { now: () => nowMs, setTimeout: (f, ms) => setTimeout(f, Math.min(ms, 50000)), clearTimeout: id => clearTimeout(id) };
+  const profile = { status: opts.status || 'active', role: 'agent', missing: false };
+  let refreshOk = opts.refreshOk !== false;
+  let tokenN = 0;
+  const handler = (url, o) => {
+    const h = o.headers || {};
+    calls.push({ url, method: o.method, auth: h.Authorization || null, apikey: h.apikey, body: o.body || null });
+    const json = b => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(b) });
+    const fail = (s, b) => Promise.resolve({ ok: false, status: s, json: () => Promise.resolve(b || {}) });
+    const bearer = (h.Authorization || '').replace(/^Bearer /, '');
+    if (/\/auth\/v1\/token\?grant_type=password/.test(url)) {
+      const b = JSON.parse(o.body);
+      if (b.password !== 'correct-horse-9') return fail(400, { error: 'invalid_grant', error_description: 'Invalid login credentials' });
+      tokenN++;
+      return json({ access_token: 'AT' + tokenN, refresh_token: 'RT' + tokenN, expires_in: 3600, expires_at: Math.floor(nowMs / 1000) + 3600, user: { id: 'u1', email: b.email } });
+    }
+    if (/\/auth\/v1\/token\?grant_type=refresh_token/.test(url)) {
+      if (!refreshOk) return fail(400, { error: 'invalid_grant' });
+      tokenN++;
+      return json({ access_token: 'AT' + tokenN, refresh_token: 'RT' + tokenN, expires_in: 3600, expires_at: Math.floor(nowMs / 1000) + 3600, user: { id: 'u1', email: 'agent@example.com' } });
+    }
+    if (/\/auth\/v1\/user$/.test(url) && o.method === 'GET') {
+      return bearer && bearer !== AKEY ? json({ id: 'u1', email: 'invited@example.com' }) : fail(401);
+    }
+    if (/\/auth\/v1\/user$/.test(url) && o.method === 'PUT') {
+      return bearer === 'INV-AT' ? json({ id: 'u1', email: 'invited@example.com' }) : fail(401);
+    }
+    if (/\/auth\/v1\/logout/.test(url)) return Promise.resolve({ ok: true, status: 204, json: () => Promise.resolve(null) });
+    if (/\/rest\/v1\/plfm_profiles/.test(url)) {
+      if (opts.profile401Once && !opts._did401) { opts._did401 = true; return fail(401); }
+      if (!bearer || bearer === AKEY) return fail(401);
+      return json(profile.missing ? [] : [{ role: profile.role, status: profile.status }]);
+    }
+    return fail(404);
+  };
+  const auth = M.win.PDC_AUTH.create({ url: DEV, key: AKEY, fetch: handler, storage, location: loc, history: hist, clock });
+  return { auth, calls, store, loc, hist, profile, setNow: ms => { nowMs = ms; }, setRefreshOk: v => { refreshOk = v; } };
+}
+const noKeyAsBearer = env => env.calls.every(c => c.auth !== 'Bearer ' + AKEY);
+
+test('auth', 'module has no sign-up anywhere: no signUp function, no sign-up/register control, no /signup call', async () => {
+  const e = authEnv(); eq(typeof e.auth.signUp, 'undefined', 'signUp exposed');
+  const controls = Array.from(M.doc.querySelectorAll('button, a, input[type=submit]')).map(b => (b.textContent || b.value || '').trim());
+  assert(!controls.some(t => /sign\s*-?\s*up|register|create account/i.test(t)), 'sign-up control: ' + JSON.stringify(controls));
+  const src = await readModuleSrc(); assert(!/\/auth\/v1\/signup/.test(src), 'module calls /signup');
+  const helper = await new Promise((res, rej) => { const x = new XMLHttpRequest(); x.open('GET', 'pdc_auth.js'); x.onload = () => res(x.responseText); x.onerror = rej; x.send(); });
+  assert(!/\/auth\/v1\/signup/.test(helper) && !/signUp\s*[:(]/.test(helper), 'pdc_auth.js contains sign-up');
+});
+test('auth', 'without development configuration the page shows the configuration message and no main screen', async () => {
+  eq(M.initialAuthGate, 'notConfigured', 'initial gate');
+  assert(/publishable key/i.test(M.initialAuthMessage), M.initialAuthMessage);
+});
+test('auth', 'redirect parsing: invite tokens and expired-link errors', async () => {
+  const P = M.win.PDC_AUTH.parseRedirect;
+  const r = P('#access_token=AAA&refresh_token=RRR&expires_in=3600&token_type=bearer&type=invite');
+  eq(r.access_token, 'AAA', 'access'); eq(r.refresh_token, 'RRR', 'refresh'); eq(r.type, 'invite', 'type');
+  const e = P('#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired');
+  assert(e.error && e.code === 'otp_expired' && /expired/.test(e.description), JSON.stringify(e));
+  eq(P(''), null, 'empty'); eq(P('#foo=bar'), null, 'unrelated');
+});
+test('auth', 'invitation acceptance: tokens removed from the URL at once, set-password screen, nothing stored yet', async () => {
+  const e = authEnv({ hash: '#access_token=INV-AT&refresh_token=INV-RT&expires_in=3600&token_type=bearer&type=invite' });
+  await e.auth.init();
+  eq(e.auth.getState().gate, 'setPassword', 'gate'); eq(e.auth.getState().email, 'invited@example.com', 'email from /auth/v1/user');
+  eq(e.loc.hash, '', 'hash cleared'); eq(e.hist.urls[0], '/priority-datafeed-check.html', 'replaceState URL without tokens');
+  eq(Object.keys(e.store).length, 0, 'session stored before a password was set');
+  assert(noKeyAsBearer(e), 'publishable key used as bearer');
+});
+test('auth', 'password setup: validation, PUT /auth/v1/user with the invite token, then profile check -> active', async () => {
+  const e = authEnv({ hash: '#access_token=INV-AT&refresh_token=INV-RT&expires_in=3600&type=invite' });
+  await e.auth.init();
+  let r = await e.auth.setPassword('short', 'short'); assert(!r.ok && r.field === 'password', JSON.stringify(r));
+  r = await e.auth.setPassword('long-enough-1', 'different-1'); assert(!r.ok && r.field === 'confirm', JSON.stringify(r));
+  r = await e.auth.setPassword('long-enough-1', 'long-enough-1'); assert(r.ok, JSON.stringify(r));
+  const put = e.calls.find(c => c.method === 'PUT');
+  assert(put && put.auth === 'Bearer INV-AT' && JSON.parse(put.body).password === 'long-enough-1', 'PUT request');
+  eq(e.auth.getState().gate, 'active', 'gate after password set');
+  const saved = Object.values(e.store)[0]; assert(saved && saved.indexOf('long-enough-1') === -1, 'password stored');
+  assert(/"access_token":"INV-AT"/.test(saved), 'session stored after password set');
+  assert(noKeyAsBearer(e), 'publishable key used as bearer');
+});
+test('auth', 'expired or used invitation link: clear message, tokens removed, signed out', async () => {
+  const e = authEnv({ hash: '#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired' });
+  await e.auth.init();
+  eq(e.auth.getState().gate, 'signedOut', 'gate'); assert(/expired or has already been used/.test(e.auth.getState().message), e.auth.getState().message);
+  eq(e.loc.hash, '', 'hash cleared');
+  const bad = authEnv({ hash: '#access_token=&type=invite' }); await bad.auth.init(); eq(bad.auth.getState().gate, 'signedOut', 'empty token');
+});
+test('auth', 'sign-in: password grant sends apikey only (no bearer), stores session, active profile -> active', async () => {
+  const e = authEnv(); await e.auth.init(); eq(e.auth.getState().gate, 'signedOut', 'start');
+  const r = await e.auth.signIn('agent@example.com', 'correct-horse-9'); assert(r.ok, JSON.stringify(r));
+  const t = e.calls.find(c => /grant_type=password/.test(c.url));
+  eq(t.auth, null, 'Authorization header on the sign-in request'); eq(t.apikey, AKEY, 'apikey');
+  eq(e.auth.getState().gate, 'active', 'gate'); eq(await e.auth.getAccessToken(), 'AT1', 'access token');
+  const prof = e.calls.find(c => /plfm_profiles/.test(c.url)); eq(prof.auth, 'Bearer AT1', 'profile read with the user token');
+  assert(noKeyAsBearer(e), 'publishable key used as bearer');
+});
+test('auth', 'sign-in input checks and wrong password', async () => {
+  const e = authEnv(); await e.auth.init();
+  eq((await e.auth.signIn('not-an-email', 'x')).field, 'email', 'email check');
+  eq((await e.auth.signIn('agent@example.com', '')).field, 'password', 'password check');
+  const r = await e.auth.signIn('agent@example.com', 'wrong');
+  assert(!r.ok && r.message === M.win.PDC_AUTH.MSG.badLogin, JSON.stringify(r)); eq(e.auth.getState().gate, 'signedOut', 'gate');
+  eq(Object.keys(e.store).length, 0, 'nothing stored');
+});
+test('auth', 'inactive accounts: pending, disabled and no profile get their own message and no token for data', async () => {
+  for (const [status, gate, re] of [['pending', 'pending', /waiting for administrator approval/], ['disabled', 'disabled', /disabled/]]) {
+    const e = authEnv({ status }); await e.auth.init();
+    const r = await e.auth.signIn('agent@example.com', 'correct-horse-9');
+    assert(!r.ok, status + ' sign-in reported ok'); eq(e.auth.getState().gate, gate, status); assert(re.test(e.auth.getState().message), e.auth.getState().message);
+  }
+  const n = authEnv(); n.profile.missing = true; await n.auth.init(); await n.auth.signIn('agent@example.com', 'correct-horse-9');
+  eq(n.auth.getState().gate, 'noProfile', 'no profile'); assert(/No profile/.test(n.auth.getState().message), n.auth.getState().message);
+});
+test('auth', 'sign-out: local session removed synchronously, then logout with the user token', async () => {
+  const e = authEnv(); await e.auth.init(); await e.auth.signIn('agent@example.com', 'correct-horse-9');
+  const p = e.auth.signOut();
+  eq(Object.keys(e.store).length, 0, 'stored session after signOut() returned'); eq(e.auth.getState().gate, 'signedOut', 'gate');
+  await p;
+  const lo = e.calls.find(c => /logout/.test(c.url)); assert(lo && lo.auth === 'Bearer AT1', 'logout call');
+  let rejected = false; try { await e.auth.getAccessToken(); } catch (x) { rejected = true; } assert(rejected, 'token still available after sign-out');
+});
+test('auth', 'expired stored session: refreshed on load when possible, otherwise signed out with "expired"', async () => {
+  const past = Math.floor(Date.UTC(2026, 11, 7, 11, 0, 0) / 1000);
+  const sess = JSON.stringify({ access_token: 'OLD', refresh_token: 'RT-OLD', expires_at: past, user: { id: 'u1', email: 'agent@example.com' } });
+  const ok = authEnv(); ok.store['pdc-auth-fjmnvmrciyjnovtkrwlb'] = sess; await ok.auth.init();
+  eq(ok.auth.getState().gate, 'active', 'refreshed'); eq(await ok.auth.getAccessToken(), 'AT1', 'new token');
+  const bad = authEnv({ refreshOk: false }); bad.store['pdc-auth-fjmnvmrciyjnovtkrwlb'] = sess; await bad.auth.init();
+  eq(bad.auth.getState().gate, 'signedOut', 'signed out'); assert(/session has expired/.test(bad.auth.getState().message), bad.auth.getState().message);
+  eq(Object.keys(bad.store).length, 0, 'expired session removed');
+});
+test('auth', 'token near expiry is refreshed before use; failed refresh signs out', async () => {
+  const e = authEnv(); await e.auth.init(); await e.auth.signIn('agent@example.com', 'correct-horse-9');
+  e.setNow(Date.UTC(2026, 11, 7, 12, 59, 30));                      // 30 s left
+  eq(await e.auth.getAccessToken(), 'AT2', 'refreshed token');
+  e.setNow(Date.UTC(2026, 11, 7, 13, 59, 30)); e.setRefreshOk(false);
+  let err = null; try { await e.auth.getAccessToken(); } catch (x) { err = x; }
+  assert(err && /expired/.test(err.message), err && err.message); eq(e.auth.getState().gate, 'signedOut', 'gate');
+});
+test('auth', 'profile request rejected with 401: one refresh and retry, then active', async () => {
+  const e = authEnv({ profile401Once: true }); await e.auth.init();
+  await e.auth.signIn('agent@example.com', 'correct-horse-9');
+  eq(e.auth.getState().gate, 'active', 'gate'); assert(e.calls.some(c => /grant_type=refresh_token/.test(c.url)), 'refresh called');
+});
+test('auth', 'deactivated after sign-in: refreshProfile reports disabled', async () => {
+  const e = authEnv(); await e.auth.init(); await e.auth.signIn('agent@example.com', 'correct-horse-9');
+  e.profile.status = 'disabled'; eq(await e.auth.refreshProfile(), 'disabled', 'gate');
+});
+test('auth', 'own storage key (never the PLFM / League Mapper session keys)', async () => {
+  const e = authEnv(); await e.auth.init(); await e.auth.signIn('agent@example.com', 'correct-horse-9');
+  eq(JSON.stringify(Object.keys(e.store)), '["pdc-auth-fjmnvmrciyjnovtkrwlb"]', 'storage keys');
+});
+
+/* ---- auth on the page ---- */
+function pageVisible(id) { const el = M.doc.getElementById(id); return !!el && !el.hidden; }
+test('auth ui', 'signed out: sign-in screen only; main screen hidden; Check Events refused', async () => {
+  const s = stubAuth('signedOut'); s.state.message = ''; M.PDC.attachAuth(s);
+  try {
+    assert(pageVisible('pdc-signin') && !pageVisible('pdc-main') && !pageVisible('pdc-setpw') && !pageVisible('pdc-userbar'), 'screens');
+    M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', sampleRows()]]), 'x.xlsx');
+    const out = await M.PDC.checkEvents(); assert(!out.ok && /active/.test(out.error), JSON.stringify(out));
+  } finally { M.PDC.attachAuth(stubAuth('active')); }
+});
+test('auth ui', 'set-password screen for invited users', async () => {
+  const s = stubAuth('setPassword'); s.state.message = 'Welcome. Choose a password to finish accepting your invitation.'; M.PDC.attachAuth(s);
+  try {
+    assert(pageVisible('pdc-setpw') && !pageVisible('pdc-signin') && !pageVisible('pdc-main'), 'screens');
+    assert(/Choose a password/.test(text('pdc-auth-message')), text('pdc-auth-message'));
+  } finally { M.PDC.attachAuth(stubAuth('active')); }
+});
+for (const [gate, msg] of [['pending', 'Your account is waiting for administrator approval.'], ['disabled', 'Your account has been disabled. Contact an administrator.'], ['noProfile', 'No profile exists for this account. Contact an administrator.']]) {
+  test('auth ui', gate + ': simple message, sign-out available, no main screen', async () => {
+    const s = stubAuth(gate); s.state.message = msg; M.PDC.attachAuth(s);
+    try {
+      assert(!pageVisible('pdc-main') && !pageVisible('pdc-signin') && pageVisible('pdc-userbar'), 'screens');
+      eq(text('pdc-auth-message'), msg, 'message');
+    } finally { M.PDC.attachAuth(stubAuth('active')); }
+  });
+}
+test('auth ui', 'active: main screen; sign-out returns to sign-in and drops mappings, file and results', async () => {
+  const s = stubAuth('active'); M.PDC.attachAuth(s);
+  M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', sampleRows()]]), 'x.xlsx');
+  const mm = baseMappings(); M.PDC.setMappings(mm.leagues, mm.teams, 'test');
+  assert(pageVisible('pdc-main') && pageVisible('pdc-userbar'), 'main visible');
+  M.doc.getElementById('pdc-signout').click();
+  await sleep(10);
+  assert(pageVisible('pdc-signin') && !pageVisible('pdc-main'), 'sign-in after sign-out');
+  eq(M.PDC.mappings, null, 'mappings cleared'); eq(M.PDC.records.length, 0, 'records cleared');
+  M.PDC.attachAuth(stubAuth('active'));
+});
+test('auth ui', 'account disabled after sign-in: Check Events re-checks the profile and refuses', async () => {
+  const s = stubAuth('active'); s.refreshProfile = function () { this.state.gate = 'disabled'; return Promise.resolve('disabled'); };
+  M.PDC.attachAuth(s);
+  try {
+    M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', sampleRows()]]), 'x.xlsx');
+    let fetched = 0; M.PDC.fetchImpl = () => { fetched++; return Promise.resolve(fakeResponse(200, [])); };
+    const out = await M.PDC.checkEvents();
+    assert(!out.ok && /not active \(disabled\)/.test(out.error), JSON.stringify(out)); eq(fetched, 0, 'mapping requests');
+    assert(M.PDC.records.every(r => r.status === 'Pending'), 'records stay Pending');
+  } finally { M.PDC.fetchImpl = null; M.PDC.attachAuth(stubAuth('active')); }
+});
+test('auth ui', 'end to end: real PDC_AUTH sign-in, then Check Events reads leagues/teams with the USER token', async () => {
+  await withConfig({ supabaseUrl: DEV, publishableKey: AKEY }, async () => {
+    const e = authEnv(); await e.auth.init(); M.PDC.attachAuth(e.auth);
+    await e.auth.signIn('agent@example.com', 'correct-horse-9');
+    assert(pageVisible('pdc-main'), 'main visible after real sign-in');
+    const m = baseMappings(); const seen = [];
+    M.PDC.fetchImpl = (url, opt) => { seen.push(opt.headers); return Promise.resolve(fakeResponse(200, /leagues/.test(url) ? m.leagues : m.teams)); };
+    M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', verifyRows()]]), 'v.xlsx');
+    const out = await M.PDC.checkEvents(); assert(out.ok, out.error);
+    eq(out.counts.total, 6, 'records survived the profile re-check during Check Events');
+    assert(pageVisible('pdc-main'), 'main screen stayed visible during the re-check');
+    assert(seen.length === 2 && seen.every(h => h.Authorization === 'Bearer AT1' && h.apikey === AKEY), JSON.stringify(seen));
+    assert(noKeyAsBearer(e), 'publishable key used as bearer');
+  });
+  M.PDC.attachAuth(stubAuth('active'));
+});
+
+/* ================= 8. Excel upload (real file through the input) ================= */
+test('upload', 'choosing an .xlsx in the file input loads it (FileReader + SheetJS path)', async () => {
+  M.PDC.reset();
+  const file = makeFile(toXlsxBytes(makeWb([['Notes', [['n']]], ['Cloned_events_details', sampleRows()]])), 'BCM_Clone_Report.xlsx');
+  const input = M.doc.getElementById('pdc-file');
+  const dt = new M.win.DataTransfer(); dt.items.add(file); input.files = dt.files;
+  input.dispatchEvent(new M.win.Event('change', { bubbles: true }));
+  await waitFor(() => text('pdc-count') === '3', 10000, 'record count 3');
+  eq(text('pdc-filename'), 'BCM_Clone_Report.xlsx', 'filename'); eq(bodyRows().length, 3, 'rows');
+  eq(M.PDC.records[1].date, '13/01/2026 09:05', 'date through real file');
+});
+test('upload', 'loadFile resolves with the parse result for a valid file', async () => {
+  const res = await M.PDC.loadFile(makeFile(toXlsxBytes(makeWb([['Cloned_events_details', sampleRows()]])), 'a.xlsx'));
+  assert(res && res.ok, JSON.stringify(res && res.errors)); eq(res.records.length, 3, 'records');
+});
+test('upload', 'non-Excel extension (.csv) is rejected before reading', async () => {
+  const res = await M.PDC.loadFile(new M.win.File(['Id,start_time\n1,07/12/2026'], 'report.csv', { type: 'text/csv' }));
+  assert(res && !res.ok && /Excel file/.test(res.errors[0]), JSON.stringify(res)); eq(text('pdc-count'), '\u2013', 'count');
+});
+test('upload', 'corrupt .xlsx bytes are rejected with a message, no exception escapes', async () => {
+  const res = await M.PDC.loadFile(makeFile(new Uint8Array([80, 75, 3, 4, 1, 2, 3, 4, 5, 6]), 'broken.xlsx'));
+  assert(res && !res.ok, 'should be rejected'); assert(/not accepted/.test(text('pdc-message')), text('pdc-message'));
+  eq(M.errors().length, 0, 'script errors');
+});
+
+/* ================= 9. Console integration (index.html) ================= */
+let mapperSrc = null;
+function readMapper() {
+  if (mapperSrc) return Promise.resolve(mapperSrc);
+  return new Promise((res, rej) => { const x = new XMLHttpRequest(); x.open('GET', MAPPER_FILE); x.onload = () => { mapperSrc = x.responseText; res(mapperSrc); }; x.onerror = () => rej(new Error('cannot read index.html')); x.send(); });
+}
+async function withMapper(role, fn) {
+  const html = await readMapper();
+  const collector = '<script>window.__pdcErr=[];window.onerror=function(m){window.__pdcErr.push(String(m));};<\/script>';
+  const at = html.search(/<head[^>]*>/i); const end = html.indexOf('>', at) + 1;
+  const frame = document.createElement('iframe');
+  const loaded = new Promise(r => frame.addEventListener('load', r, { once: true }));
+  frame.srcdoc = html.slice(0, end) + collector + html.slice(end);
+  document.getElementById('frames').appendChild(frame);
+  try {
+    await withTimeout(loaded, 20000, 'index.html load');
+    const w = frame.contentWindow, ev = e => w.eval(e);
+    await waitFor(() => ev('typeof UI') === 'object', 5000, 'UI in index.html');
+    ev('state').user = { id: 0, username: 'pdc-test', role };   // no session stored, so App.boot / Supabase never run
+    ev('UI').buildTabs();
+    await fn({ w, doc: w.document, ev });
+  } finally { frame.remove(); }
+}
+['user', 'admin'].forEach(role => {
+  test('integration', 'buildTabs as ' + role + ': Priority Datafeed Check tab between Multi-Sport Fixtures and Training, all existing tabs kept', async () => {
+    await withMapper(role, async h => {
+      const ids = Array.from(h.doc.querySelectorAll('#tabs-row .tab-btn')).map(b => b.dataset.tab);
+      const expected = ['dashboard', 'search', 'mappings', 'add', 'bulk', 'lbc', 'fixtures', 'pdc', 'training'].concat(role === 'admin' ? ['history', 'users'] : []);
+      eq(JSON.stringify(ids), JSON.stringify(expected), 'tab ids');
+      const btn = h.doc.querySelector('#tabs-row .tab-btn[data-tab="pdc"]'); eq(btn.textContent.trim(), 'Priority Datafeed Check', 'label');
+      eq((h.w.__pdcErr || []).length, 0, 'onerror in index.html');
+    });
+  });
+});
+test('integration', 'pdc iframe is lazy: about:blank until the tab is opened', async () => {
+  await withMapper('user', async h => {
+    const f = h.doc.getElementById('pdc-frame'); assert(f, '#pdc-frame missing');
+    eq(f.dataset.src, MODULE_FILE, 'data-src'); assert(f.src.indexOf(MODULE_FILE) === -1, 'src set before opening: ' + f.src);
+    assert(f.closest('.tab-panel[data-panel="pdc"]'), 'frame not inside the pdc panel');
+  });
+});
+test('integration', 'opening the tab loads the module, shows only its panel, and re-opening does not reload it', async () => {
+  await withMapper('user', async h => {
+    const f = h.doc.getElementById('pdc-frame');
+    h.ev('UI').switchTab('pdc');
+    assert(f.src.indexOf(MODULE_FILE) !== -1, 'src not set: ' + f.src);
+    const act = Array.from(h.doc.querySelectorAll('.tab-panel.active')).map(p => p.dataset.panel);
+    eq(JSON.stringify(act), '["pdc"]', 'active panels');
+    eq(JSON.stringify(Array.from(h.doc.querySelectorAll('.tab-btn.active')).map(b => b.dataset.tab)), '["pdc"]', 'active buttons');
+    await waitFor(() => f.contentWindow && f.contentWindow.PDC, 15000, 'PDC inside the console frame');
+    f.contentWindow.__pdcMark = 'kept';
+    h.ev('UI').switchTab('lbc'); h.ev('UI').switchTab('pdc');
+    await sleep(300);
+    eq(f.contentWindow.__pdcMark, 'kept', 'module document was reloaded');
+  });
+});
+test('integration', 'existing iframe tabs still lazy-load their own files', async () => {
+  await withMapper('user', async h => {
+    h.ev('UI').switchTab('lbc'); assert(h.doc.getElementById('lbc-frame').src.indexOf('lbc-matcher.html') !== -1, 'lbc');
+    h.ev('UI').switchTab('fixtures'); assert(h.doc.getElementById('fixtures-frame').src.indexOf('multi-sport-fixtures-manager.html') !== -1, 'fixtures');
+    assert(h.doc.getElementById('pdc-frame').src.indexOf(MODULE_FILE) === -1, 'pdc frame loaded by another tab');
+  });
+});
+
+/* ---------------- run ---------------- */
+window.addEventListener('load', async () => {
+  publish(false);
+  try { M = await openModule(); }
+  catch (e) { record('harness', 'open ' + MODULE_FILE, false, e.message); publish(true); return; }
+  for (const t of tests) {
+    try { await withTimeout(Promise.resolve().then(t.fn), TEST_TIMEOUT_MS, t.name); record(t.group, t.name, true, ''); }
+    catch (e) { record(t.group, t.name, false, e && e.message ? e.message : String(e)); }
+  }
+  document.getElementById('frames').textContent = '';
+  publish(true);
+});
+</script>
+</body>
+</html>
