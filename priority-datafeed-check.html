@@ -12,10 +12,23 @@
      Only external dependency: the project's local SheetJS copy (vendor/xlsx-0.20.3.full.min.js),
      the same file multi-sport-fixtures-manager.html uses. All JavaScript lives in the PDC namespace. -->
 <script src="vendor/xlsx-0.20.3.full.min.js"></script>
-<!-- Optional, NOT committed: development Supabase URL + publishable key for the League Mapper
-     read (see PDC.DEV_SUPABASE_URL below). If the file is absent, Check Events reports that the
-     mapping source is not configured and checks nothing. -->
-<script src="pdc-config.local.js" onerror="this.remove()"></script>
+<!-- Configuration: window.PDC_CONFIG = { supabaseUrl, publishableKey } (DEVELOPMENT project only).
+     1. pdc-config.js        committed, used by the hosted (GitHub Pages) page.
+     2. pdc-config.local.js  NOT committed, requested only on localhost / file:// and, when present,
+                             replaces the hosted object. Never requested on GitHub Pages (no 404).
+     Both load before pdc_auth.js. Missing or invalid configuration is reported on the page. -->
+<script src="pdc-config.js"></script>
+<script>
+window.PDC_IS_LOCAL_ORIGIN = function (loc) {
+  var p = String(loc && loc.protocol || '').toLowerCase();
+  var h = String(loc && loc.hostname || '').toLowerCase();
+  return p === 'file:' || h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1';
+};
+// document.write keeps the load synchronous, so the local file runs before pdc_auth.js.
+if (window.PDC_IS_LOCAL_ORIGIN(window.location)) {
+  document.write('<script src="pdc-config.local.js" onerror="this.remove()"><\/script>');
+}
+</script>
 <!-- Minimal invite-only Supabase Auth for this module (no sign-up). -->
 <script src="pdc_auth.js"></script>
 <style>
@@ -205,10 +218,11 @@ var PDC = {
   EVENT_SEPARATOR: ' - ',
 
   /* ---- League Mapper source (read-only). DEVELOPMENT project only. ----
-     The publishable key is NOT stored in this file. Supply it in an optional, uncommitted
-     file pdc-config.local.js next to this page:
+     The publishable key is NOT stored in this file. It comes from pdc-config.js (hosted, committed)
+     or pdc-config.local.js (local only, not committed), both in the form:
        window.PDC_CONFIG = { supabaseUrl: 'https://<dev-ref>.supabase.co', publishableKey: 'sb_publishable_...' };
      Production and any non-publishable (service-role / secret) key are refused. */
+  CONFIG_KEY_PLACEHOLDER: 'REPLACE_WITH_DEV_PUBLISHABLE_KEY',
   DEV_SUPABASE_URL: 'https://fjmnvmrciyjnovtkrwlb.supabase.co',
   BLOCKED_HOSTS: ['ywfvifcityihcfvyeisd.supabase.co'],   // production League Mapper project
   PAGE_SIZE: 1000,
@@ -707,17 +721,20 @@ PDC.sortRecords = function (records) {
    League Mapper loader (Supabase REST, GET only, development project only)
    ===================================================================== */
 PDC.sourceConfig = function () {
-  var c = window.PDC_CONFIG || {};
-  return { url: String(c.supabaseUrl || PDC.DEV_SUPABASE_URL).replace(/\/+$/, ''), key: String(c.publishableKey || '') };
+  var loaded = !!window.PDC_CONFIG && typeof window.PDC_CONFIG === 'object';
+  var c = loaded ? window.PDC_CONFIG : {};
+  return { url: String(c.supabaseUrl || PDC.DEV_SUPABASE_URL).replace(/\/+$/, ''), key: String(c.publishableKey || ''), loaded: loaded };
 };
 
 // Returns '' when the configuration is acceptable, otherwise the reason it is refused.
 PDC.checkSourceConfig = function (cfg) {
   var host;
+  if (cfg.loaded === false) return 'No Supabase configuration was loaded: pdc-config.js is missing or failed to load (pdc-config.local.js is only read on localhost or file://), so no development publishable key is available.';
   try { host = new URL(cfg.url).host.toLowerCase(); } catch (e) { return 'The Supabase URL is not valid.'; }
   if (!/^https:\/\//i.test(cfg.url)) return 'The Supabase URL must use https.';
   if (PDC.BLOCKED_HOSTS.indexOf(host) !== -1) return 'The production League Mapper project is not allowed in this build. Use the development project.';
-  if (!cfg.key) return 'No development publishable key is configured (pdc-config.local.js), so League Mapper mappings cannot be read.';
+  if (!cfg.key) return 'No development publishable key is configured. Set publishableKey in pdc-config.js (hosted) or pdc-config.local.js (local development).';
+  if (cfg.key === PDC.CONFIG_KEY_PLACEHOLDER) return 'pdc-config.js still contains the placeholder instead of the development publishable key. Replace it with the dev project\'s sb_publishable_ key (hosted) or use pdc-config.local.js (local development).';
   if (/^sb_secret_/i.test(cfg.key) || /service_role/i.test(cfg.key)) return 'A secret / service-role key was supplied. Only a publishable key is allowed in the browser.';
   if (/^eyJ/.test(cfg.key)) {
     try {
