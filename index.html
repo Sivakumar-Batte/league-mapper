@@ -527,6 +527,10 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);cursor:po
     <div class="tab-panel" data-panel="fixtures">
       <iframe id="fixtures-frame" src="about:blank" data-src="multi-sport-fixtures-manager.html" style="width:100%;height:calc(100vh - 160px);min-height:700px;border:1px solid var(--border);border-radius:10px;background:#fff;"></iframe>
     </div>
+    <!-- ---------- PRIORITY DATAFEED CHECK (embedded standalone tool) ---------- -->
+    <div class="tab-panel" data-panel="pdc">
+      <iframe id="pdc-frame" src="about:blank" data-src="priority-datafeed-check.html" title="Priority Datafeed Check" style="width:100%;height:calc(100vh - 160px);min-height:700px;border:1px solid var(--border);border-radius:10px;background:#fff;"></iframe>
+    </div>
 
     <!-- ---------- TRAINING ---------- -->
     <div class="tab-panel" data-panel="training">
@@ -811,7 +815,7 @@ const UI = {
     const isAdmin = state.user.role === 'admin';
     const tabs = [
       ['dashboard','Dashboard'],['search','Master Search'],['mappings','Mappings'],
-      ['add','Add New'],['bulk','Bulk Upload'],['lbc','⚡ LBC Matcher'],['fixtures','🏆 Multi-Sport Fixtures'],['training','📚 Training']
+      ['add','Add New'],['bulk','Bulk Upload'],['lbc','⚡ LBC Matcher'],['fixtures','🏆 Multi-Sport Fixtures'],['pdc','Priority Datafeed Check'],['training','📚 Training']
     ];
     if (isAdmin) { tabs.push(['history','History'],['users','Users']); }
     const row = document.getElementById('tabs-row');
@@ -843,6 +847,7 @@ const UI = {
     if (id==='lbc') { const f = document.getElementById('lbc-frame'); if (f && f.src.indexOf('lbc-matcher.html') === -1) f.src = f.dataset.src; }
     if (id==='plfm') { const f = document.getElementById('plfm-frame'); if (f && f.src.indexOf('priority-league-fixture-manager.html') === -1) f.src = f.dataset.src; }
     if (id==='fixtures') { const f = document.getElementById('fixtures-frame'); if (f && f.src.indexOf('multi-sport-fixtures-manager.html') === -1) f.src = f.dataset.src; }
+    if (id==='pdc') { const f = document.getElementById('pdc-frame'); if (f && f.src.indexOf('priority-datafeed-check.html') === -1) f.src = f.dataset.src; }
     if (id==='training') TrainingTab.enter();
     if (id==='history') HistoryTab.render();
     if (id==='users') UsersTab.render();
