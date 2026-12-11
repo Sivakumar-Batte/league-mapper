@@ -1,0 +1,1028 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Priority Datafeed Check</title>
+<!-- Priority Datafeed Check -- initial application shell.
+     Self-contained module, loaded by League Mapper in a same-origin iframe.
+     Scope of this version: upload a BCM Clone Report, validate it, list the parsed records
+     with a "Pending" verification status. NO verification logic, NO database access,
+     NO authentication (the console's existing behaviour is unchanged).
+     Only external dependency: the project's local SheetJS copy (vendor/xlsx-0.20.3.full.min.js),
+     the same file multi-sport-fixtures-manager.html uses. All JavaScript lives in the PDC namespace. -->
+<script src="vendor/xlsx-0.20.3.full.min.js"></script>
+<!-- PDC uses the existing League Mapper session and production project. -->
+<script>
+window.PDC_CONFIG = {
+  supabaseUrl: 'https://ywfvifcityihcfvyeisd.supabase.co',
+  publishableKey: 'sb_publishable_Oym01Q8PYn7Xp8kuWLmRNQ_H3RI4B5l'
+};
+</script>
+<style>
+:root{
+  --bg:#F1F5F9; --surface:#FFFFFF; --surface-alt:#F8FAFC; --border:#CBD5E1;
+  --text:#1E293B; --text-dim:#64748B; --text-faint:#94A3B8;
+  --accent:#0284C7; --accent-hover:#0369A1; --accent-soft:#E0F2FE;
+  --warn:#D97706; --warn-soft:rgba(217,119,6,.14);
+  --danger:#DC2626; --danger-soft:rgba(220,38,38,.10);
+  --success:#0D9488; --success-soft:#CCFBF1;
+  --radius:10px; --shadow:0 1px 3px rgba(15,23,42,.08);
+  --font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;
+}
+html.dark{
+  --bg:#0F172A; --surface:#1E293B; --surface-alt:#273449; --border:#3A4A63;
+  --text:#F1F5F9; --text-dim:#CBD5E1; --text-faint:#8695AD;
+  --accent:#38BDF8; --accent-hover:#7DD3FC; --accent-soft:rgba(56,189,248,.16);
+  --warn:#FBBF24; --warn-soft:rgba(251,191,36,.14);
+  --danger:#F87171; --danger-soft:rgba(248,113,113,.14);
+  --success:#2DD4BF; --success-soft:rgba(45,212,191,.16);
+  --shadow:0 2px 4px rgba(0,0,0,.4);
+}
+*{box-sizing:border-box;}
+body{margin:0;padding:24px;background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px;line-height:1.45;}
+h1{margin:0 0 20px;font-size:24px;font-weight:700;letter-spacing:-.01em;}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);padding:20px;margin-bottom:16px;}
+.panel-title{font-size:15px;font-weight:600;margin:0 0 12px;}
+label{display:block;font-weight:600;margin-bottom:6px;}
+input[type=file]{display:block;width:100%;max-width:560px;padding:9px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-alt);color:var(--text);}
+.hint{color:var(--text-dim);font-size:12.5px;margin-top:6px;}
+.file-info{display:flex;flex-wrap:wrap;gap:6px 24px;margin-top:14px;font-size:14px;}
+.file-info b{font-weight:600;}
+.file-info .muted{color:var(--text-dim);}
+.actions{margin-top:16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
+button.primary{padding:9px 18px;border:none;border-radius:8px;background:var(--accent);color:#fff;font-size:14px;font-weight:600;font-family:var(--font);cursor:pointer;}
+button.primary:hover:not(:disabled){background:var(--accent-hover);}
+button.primary:disabled{opacity:.5;cursor:not-allowed;}
+.msg{margin-top:14px;padding:10px 14px;border-radius:8px;border:1px solid transparent;font-size:13.5px;display:none;white-space:pre-line;}
+.msg.show{display:block;}
+.msg.error{background:var(--danger-soft);border-color:var(--danger);color:var(--danger);}
+.msg.info{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);}
+.summary{display:flex;flex-wrap:wrap;gap:8px 28px;margin-bottom:12px;font-size:14px;}
+.summary span b{font-weight:700;}
+.table-wrap{overflow:auto;max-height:560px;border:1px solid var(--border);border-radius:8px;}
+table{width:100%;border-collapse:collapse;font-size:13.5px;}
+th{position:sticky;top:0;z-index:1;background:var(--surface-alt);text-align:left;padding:9px 10px;border-bottom:1px solid var(--border);white-space:nowrap;font-weight:600;}
+td{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top;}
+tbody tr:hover{background:var(--accent-soft);}
+td.nowrap{white-space:nowrap;}
+td.empty{text-align:center;color:var(--text-faint);padding:24px;}
+.badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;background:var(--surface-alt);border:1px solid var(--border);color:var(--text-dim);}
+.issue{color:var(--text);}
+.issue .unmapped{margin-top:4px;color:var(--warn);}
+.badge.res-correct{background:var(--success-soft);border-color:var(--success);color:var(--success);}
+.badge.res-critical{background:var(--danger-soft);border-color:var(--danger);color:var(--danger);}
+.badge.res-high{background:var(--warn-soft);border-color:var(--warn);color:var(--warn);}
+.badge.res-needs-review{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);}
+[hidden]{display:none !important;}
+.topline{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;}
+.topline h1{margin:0;}
+.userbar{display:flex;align-items:center;gap:10px;color:var(--text-dim);}
+button.secondary{padding:7px 14px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);font-size:13.5px;font-family:var(--font);cursor:pointer;}
+.auth-panel{max-width:420px;}
+.auth-panel input[type=email],.auth-panel input[type=password]{display:block;width:100%;padding:9px 10px;margin-bottom:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-alt);color:var(--text);font-size:14px;}
+#pdc-auth-message{margin:0 0 12px;}
+#pdc-retry{margin:0 0 12px;}
+.dash{color:var(--text-faint);}
+</style>
+</head>
+<body>
+
+<div class="topline">
+  <h1>Priority Datafeed Check</h1>
+  <div class="userbar" id="pdc-userbar" hidden>
+    <span id="pdc-user"></span>
+  </div>
+</div>
+
+<div class="msg" id="pdc-auth-message" role="status"></div>
+<button type="button" class="secondary" id="pdc-retry" hidden>Try again</button>
+
+<!-- Access is inherited from the existing League Mapper browser session. -->
+<section class="panel" id="pdc-session-required" hidden>
+  <div class="panel-title">League Mapper session required</div>
+  <div class="hint">Open Priority Datafeed Check from inside League Mapper after signing in.</div>
+</section>
+
+<!-- Main screen: shown only to signed-in users with an ACTIVE profile. -->
+<div id="pdc-main" hidden>
+<section class="panel" id="pdc-upload">
+  <label for="pdc-file">BCM Clone Report (Excel)</label>
+  <input type="file" id="pdc-file" accept=".xlsx,.xls">
+  <div class="hint">Worksheet <code>Cloned_events_details</code>. Dates are read as DD/MM/YYYY and shown exactly as in the file (no timezone change).</div>
+  <div class="file-info" id="pdc-file-info" aria-live="polite">
+    <span>File: <b id="pdc-filename" class="muted">none selected</b></span>
+    <span>Records detected: <b id="pdc-count" class="muted">&ndash;</b></span>
+  </div>
+  <div class="msg" id="pdc-message" role="alert"></div>
+  <div class="actions">
+    <button type="button" class="primary" id="pdc-check" disabled>Check Events</button>
+  </div>
+</section>
+
+<section class="panel" id="pdc-results">
+  <h2 class="panel-title">Results</h2>
+  <div class="summary" id="pdc-summary" aria-live="polite"></div>
+  <div class="msg" id="pdc-truncated" role="status" style="margin:0 0 12px;"></div>
+  <div class="table-wrap">
+    <table id="pdc-table">
+      <thead>
+        <tr>
+          <th>BCM ID</th>
+          <th>Competition</th>
+          <th>Country</th>
+          <th>Provider Event</th>
+          <th>BCM Event</th>
+          <th>Provider</th>
+          <th>Result</th>
+          <th>Issue</th>
+        </tr>
+      </thead>
+      <tbody id="pdc-tbody"></tbody>
+    </table>
+  </div>
+</section>
+</div>
+
+<script>
+(function () {
+'use strict';
+
+/* =====================================================================
+   PDC namespace -- everything this page defines lives here.
+   ===================================================================== */
+var PDC = {
+  /* ---- input contract (single place to change) ---- */
+  SHEET_NAME: 'Cloned_events_details',
+  // key -> header text in the worksheet
+  COLUMNS: {
+    id: 'Id',
+    startTime: 'start_time',
+    sport: 'sport_name',
+    region: 'region_name',
+    competition: 'competition_name',
+    eventName: 'event_name',
+    feedId: 'Feed_id',
+    mappedFeedEvent: 'MappedFeedEvent',
+    bcmEventName: 'BCMEventName'
+  },
+  // Columns the file must contain. sport_name is required because sport + country + competition
+  // identify the League Mapper records. event_name is recognised but optional.
+  REQUIRED: ['id', 'startTime', 'sport', 'region', 'competition', 'feedId', 'mappedFeedEvent', 'bcmEventName'],
+  MAX_FILE_BYTES: 30 * 1024 * 1024,
+  // DISPLAY limit only: the table shows at most this many rows. PDC.records always holds every
+  // parsed record, and Check Events works on PDC.records, never on the displayed rows.
+  MAX_RENDER_ROWS: 5000,
+  STATUS_PENDING: 'Pending',
+
+  /* ---- verification vocabulary ---- */
+  PROVIDER_BG: 'BetGenius',
+  PROVIDER_SR: 'Sportradar',
+  RESULT: { CORRECT: 'Correct', CRITICAL: 'Critical', HIGH: 'High', REVIEW: 'Needs Review' },
+  // Display order: Critical, High, Needs Review, Correct, then anything not yet checked.
+  RESULT_ORDER: { 'Critical': 0, 'High': 1, 'Needs Review': 2, 'Correct': 3, 'Pending': 4 },
+  EVENT_SEPARATOR: ' - ',
+
+  /* ---- League Mapper production source (read-only). Only a public publishable key is used. ---- */
+  CONFIG_KEY_PLACEHOLDER: 'REPLACE_WITH_DEV_PUBLISHABLE_KEY',
+  PRODUCTION_SUPABASE_URL: 'https://ywfvifcityihcfvyeisd.supabase.co',
+  BLOCKED_HOSTS: [],
+  PAGE_SIZE: 1000,
+  FETCH_TIMEOUT_MS: 20000,
+  mappings: null,          // { leagues:[], teams:[], source, loadedAt } once loaded
+  fetchImpl: null,         // injectable for tests; defaults to window.fetch
+  checking: false,
+  checked: false,
+
+  /* ---- state ---- */
+  records: [],
+  fileName: '',
+  skippedEmpty: 0,
+  loaded: false
+};
+
+/* =====================================================================
+   Small helpers
+   ===================================================================== */
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+// Cell value -> trimmed text. Non-breaking / zero-width spaces count as spaces.
+function clean(v) {
+  if (v == null) return '';
+  return String(v).replace(/[\u00A0\u200B-\u200D\uFEFF]/g, ' ').trim();
+}
+// Header text as read from Excel -> trimmed header. Leading/trailing whitespace of any kind
+// (spaces, tabs, line breaks, non-breaking and zero-width spaces, BOM) is removed.
+// Real Clone Reports contain headers such as " start_time" and " Feed_id".
+function normalizeHeader(v) {
+  return String(v == null ? '' : v)
+    .replace(/^[\s\u00A0\u200B-\u200D\u2060\uFEFF]+/, '')
+    .replace(/[\s\u00A0\u200B-\u200D\u2060\uFEFF]+$/, '');
+}
+// Header comparison key: trimmed and case-insensitive. No fuzzy matching.
+function headerKey(v) {
+  return normalizeHeader(v).toLowerCase();
+}
+
+/* Identifier cell -> exact text. Identifiers are never parsed as numbers:
+   - text cells are kept exactly as stored (leading zeros and all digits preserved);
+   - numeric cells (Excel stored the ID as a number) are written out as plain integer digits,
+     never in scientific notation (String(1e21) would give "1e+21"; BigInt gives every digit).
+   Returns { text, issue }. issue is set when the file itself may already have lost digits. */
+function identifierText(v, label) {
+  if (typeof v === 'number') {
+    if (!isFinite(v)) return { text: String(v), issue: label + ' is not a valid number' };
+    if (Number.isInteger(v)) {
+      var t = (v < 0 ? '-' : '') + BigInt(Math.abs(v)).toString();
+      if (Math.abs(v) > Number.MAX_SAFE_INTEGER) {
+        return { text: t, issue: label + ' is stored in Excel as a number with more than 15 digits; digits may already be lost in the file (store it as text)' };
+      }
+      return { text: t, issue: '' };
+    }
+    return { text: String(v), issue: label + ' is not a whole number' };
+  }
+  var s = clean(v);
+  if (/^[+-]?\d+(?:[.,]\d+)?e[+-]?\d+$/i.test(s)) {
+    return { text: s, issue: label + ' is in scientific notation in the file; digits may be missing' };
+  }
+  return { text: s, issue: '' };
+}
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+function daysInMonth(y, m) { return new Date(Date.UTC(y, m, 0)).getUTCDate(); }
+
+/* =====================================================================
+   Date parsing: DD/MM/YYYY (+ optional time). No timezone adjustment.
+   Accepts a real Excel date (serial number) or text.
+   Returns { ok, display, iso, hasTime } -- iso is a local wall-clock string with no zone.
+   ===================================================================== */
+// date1904: true when the workbook uses Excel's 1904 date system (some Mac-created files).
+PDC.parseStartTime = function (value, date1904) {
+  var bad = { ok: false, display: '', iso: '', hasTime: false };
+  var y, mo, d, h = 0, mi = 0, hasTime = false;
+
+  if (Object.prototype.toString.call(value) === '[object Date]') {
+    // Defensive: a Date cell only appears if the workbook was read with cellDates:true
+    // (this module reads with cellDates:false). SheetJS 0.20 stores the Excel wall-clock time
+    // in the Date's UTC fields, so read the UTC fields -- no local time zone is involved.
+    if (isNaN(value.getTime())) return bad;
+    y = value.getUTCFullYear(); mo = value.getUTCMonth() + 1; d = value.getUTCDate();
+    h = value.getUTCHours(); mi = value.getUTCMinutes();
+    hasTime = (h !== 0 || mi !== 0);
+  } else if (typeof value === 'number') {
+    // Excel date cell = serial number of days. 1904 system is converted to the 1900 system first.
+    if (date1904 && isFinite(value)) value += 1462;
+    // Anything below 61 would hit the 1900 leap-year quirk and is not a real event date.
+    if (!isFinite(value) || value < 61 || value > 2958465) return bad;
+    // Round to whole seconds (removes floating-point noise), then drop the seconds,
+    // so 14:30:40 shows 14:30 -- the same as a text time "14:30:40".
+    var totalMin = Math.floor(Math.round(value * 86400) / 60);
+    var dt = new Date(Date.UTC(1899, 11, 30) + totalMin * 60000);  // pure arithmetic, no local timezone involved
+    y = dt.getUTCFullYear(); mo = dt.getUTCMonth() + 1; d = dt.getUTCDate();
+    h = dt.getUTCHours(); mi = dt.getUTCMinutes();
+    hasTime = (totalMin % 1440) !== 0;
+  } else {
+    var s = clean(value);
+    if (!s) return bad;
+    var m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*([AaPp][Mm])?)?$/);
+    if (!m) return bad;
+    d = parseInt(m[1], 10);          // FIRST number is the DAY
+    mo = parseInt(m[2], 10);         // SECOND number is the MONTH
+    y = parseInt(m[3], 10);
+    if (m[4] !== undefined) {
+      hasTime = true;
+      h = parseInt(m[4], 10); mi = parseInt(m[5], 10);
+      var sec = m[6] !== undefined ? parseInt(m[6], 10) : 0;
+      if (sec > 59) return bad;
+      if (m[7]) {
+        var pm = /^p/i.test(m[7]);
+        if (h < 1 || h > 12) return bad;
+        if (pm && h < 12) h += 12; else if (!pm && h === 12) h = 0;
+      }
+    }
+  }
+  if (y < 1900 || y > 2100) return bad;
+  if (mo < 1 || mo > 12) return bad;
+  if (d < 1 || d > daysInMonth(y, mo)) return bad;
+  if (h < 0 || h > 23 || mi < 0 || mi > 59) return bad;
+
+  var datePart = pad2(d) + '/' + pad2(mo) + '/' + y;
+  return {
+    ok: true,
+    hasTime: hasTime,
+    display: hasTime ? datePart + ' ' + pad2(h) + ':' + pad2(mi) : datePart,
+    iso: y + '-' + pad2(mo) + '-' + pad2(d) + (hasTime ? 'T' + pad2(h) + ':' + pad2(mi) : '')
+  };
+};
+
+/* =====================================================================
+   Provider from Feed_id (Ticker Channel is never used):
+   prefix 1 = BetGenius (League Mapper column bg_team);
+   prefix 7 or 8, or "sr:" = Sportradar (League Mapper column betradar_team);
+   anything else = Unknown -> Needs Review.
+   Applied to the exact identifier text from identifierText(), so no digit is lost first.
+   ===================================================================== */
+PDC.providerOf = function (feedId) {
+  var s = clean(feedId).replace(/\s+/g, '');
+  if (!s) return '';
+  if (/^sr:/i.test(s)) return PDC.PROVIDER_SR;
+  s = s.replace(/^'/, '').replace(/\.0+$/, '');
+  if (!/^\d+$/.test(s)) return 'Unknown';
+  if (s.charAt(0) === '7' || s.charAt(0) === '8') return PDC.PROVIDER_SR;
+  if (s.charAt(0) === '1') return PDC.PROVIDER_BG;
+  return 'Unknown';
+};
+
+/* =====================================================================
+   Worksheet -> array of rows holding each cell's STORED value (cell.v).
+   XLSX.utils.sheet_to_json is deliberately not used: for date-formatted number cells it
+   returns JavaScript Date objects built in the computer's local time zone (and ignores the
+   workbook's 1904 date setting). Reading cell.v keeps Excel dates as serial numbers, which
+   parseStartTime converts with plain arithmetic -- no time zone or daylight-saving rule applied.
+   Text cells keep their exact stored text, so identifiers are never re-interpreted.
+   ===================================================================== */
+PDC.readSheetRows = function (ws) {
+  var out = { rows: [], firstRowNo: 1 };
+  if (!ws || !ws['!ref']) return out;
+  var range;
+  try { range = XLSX.utils.decode_range(ws['!ref']); } catch (e) { return out; }
+  var dense = Array.isArray(ws['!data']);
+  out.firstRowNo = range.s.r + 1;
+  for (var r = range.s.r; r <= range.e.r; r++) {
+    var line = [];
+    for (var c = range.s.c; c <= range.e.c; c++) {
+      var cellObj = dense ? (ws['!data'][r] && ws['!data'][r][c]) : ws[XLSX.utils.encode_cell({ r: r, c: c })];
+      var v = '';
+      if (cellObj && cellObj.t !== 'z' && cellObj.t !== 'e' && cellObj.v !== undefined && cellObj.v !== null) v = cellObj.v;
+      line.push(v);
+    }
+    out.rows.push(line);
+  }
+  return out;
+};
+
+/* =====================================================================
+   Workbook parsing (pure: takes a SheetJS workbook, touches no DOM).
+   Returns { ok, errors[], sheetName, records[], skippedEmpty, totalRows }
+   ===================================================================== */
+PDC.parseWorkbook = function (wb) {
+  function fail(msg) {
+    return { ok: false, errors: [msg], sheetName: '', records: [], skippedEmpty: 0, totalRows: 0 };
+  }
+  if (typeof XLSX === 'undefined') return fail('The Excel library (vendor/xlsx-0.20.3.full.min.js) did not load.');
+  if (!wb || !Array.isArray(wb.SheetNames) || !wb.Sheets) return fail('The file could not be read as an Excel workbook.');
+
+  var want = headerKey(PDC.SHEET_NAME);
+  var sheetName = '';
+  for (var i = 0; i < wb.SheetNames.length; i++) {
+    if (headerKey(wb.SheetNames[i]) === want) { sheetName = wb.SheetNames[i]; break; }
+  }
+  if (!sheetName) {
+    return fail('Worksheet "' + PDC.SHEET_NAME + '" was not found.\nSheets in this file: ' +
+      (wb.SheetNames.length ? wb.SheetNames.join(', ') : '(none)') + '.');
+  }
+
+  var ws = wb.Sheets[sheetName];
+  var date1904 = !!(wb.Workbook && wb.Workbook.WBProps && wb.Workbook.WBProps.date1904);
+  var sheet = PDC.readSheetRows(ws);
+  var rows = sheet.rows;
+  var firstRowNo = sheet.firstRowNo;   // Excel row number of rows[0] (the sheet may not start at row 1)
+
+  // Header row = first row with any content.
+  var headerIdx = -1;
+  for (var r = 0; r < rows.length; r++) {
+    var any = false;
+    for (var c = 0; c < rows[r].length; c++) { if (clean(rows[r][c]) !== '') { any = true; break; } }
+    if (any) { headerIdx = r; break; }
+  }
+  if (headerIdx < 0) return fail('Worksheet "' + sheetName + '" is empty.');
+
+  // Trim every header first, then map recognised headers to column positions (first occurrence wins).
+  var header = rows[headerIdx].map(normalizeHeader);
+  var pos = {};
+  Object.keys(PDC.COLUMNS).forEach(function (key) {
+    var h = headerKey(PDC.COLUMNS[key]);
+    for (var c = 0; c < header.length; c++) {
+      if (headerKey(header[c]) === h) { pos[key] = c; break; }
+    }
+  });
+  var missing = PDC.REQUIRED.filter(function (k) { return pos[k] === undefined; })
+    .map(function (k) { return PDC.COLUMNS[k]; });
+  if (missing.length) {
+    var found = header.map(clean).filter(Boolean);
+    return fail('Missing required column(s): ' + missing.join(', ') + '.\nColumns found: ' +
+      (found.length > 25 ? found.slice(0, 25).join(', ') + ', ...' : found.join(', ')) + '.');
+  }
+
+  function cell(row, key) { return pos[key] === undefined ? '' : row[pos[key]]; }
+
+  var records = [];
+  var skipped = 0;
+  var totalRows = 0;
+  for (var ri = headerIdx + 1; ri < rows.length; ri++) {
+    var row = rows[ri];
+    totalRows++;
+    // A row is empty when none of the recognised columns holds anything.
+    var empty = true;
+    for (var k in pos) {
+      if (Object.prototype.hasOwnProperty.call(pos, k) && clean(row[pos[k]]) !== '') { empty = false; break; }
+    }
+    if (empty) { skipped++; continue; }
+
+    var rawStart = cell(row, 'startTime');
+    var when = PDC.parseStartTime(rawStart, date1904);
+    var problems = [];
+    var idCell = identifierText(cell(row, 'id'), 'Id');
+    var id = idCell.text;
+    if (!id) problems.push('Missing BCM ID');
+    else if (idCell.issue) problems.push(idCell.issue);
+    if (clean(rawStart) === '' && typeof rawStart !== 'number') problems.push('Missing start_time');
+    else if (!when.ok) problems.push('start_time is not a valid DD/MM/YYYY date');
+
+    var feedCell = identifierText(cell(row, 'feedId'), 'Feed_id');
+    var feedId = feedCell.text;
+    if (feedCell.issue) problems.push(feedCell.issue);
+    records.push({
+      rowNumber: firstRowNo + ri,
+      id: id,
+      startRaw: typeof rawStart === 'number' ? rawStart : clean(rawStart),
+      date: when.ok ? when.display : clean(rawStart),
+      dateIso: when.ok ? when.iso : '',
+      dateOk: when.ok,
+      sport: clean(cell(row, 'sport')),
+      region: clean(cell(row, 'region')),
+      competition: clean(cell(row, 'competition')),
+      eventName: clean(cell(row, 'eventName')),
+      feedId: feedId,
+      mappedFeedEvent: clean(cell(row, 'mappedFeedEvent')),
+      bcmEventName: clean(cell(row, 'bcmEventName')),
+      provider: PDC.providerOf(feedId),
+      status: PDC.STATUS_PENDING,
+      issue: problems.join('; ')
+    });
+  }
+
+  if (!records.length) {
+    return { ok: false, errors: ['Worksheet "' + sheetName + '" has a header row but no data rows.'],
+             sheetName: sheetName, records: [], skippedEmpty: skipped, totalRows: totalRows };
+  }
+  return { ok: true, errors: [], sheetName: sheetName, records: records, skippedEmpty: skipped, totalRows: totalRows };
+};
+
+/* =====================================================================
+   VERIFICATION
+   ---------------------------------------------------------------------
+   League Mapper data (Supabase tables, read only):
+     leagues: sport, country, bcm_competition, betradar, betgenius
+     teams:   sport, country, bcm_competition, bcm_team, betradar_team, bg_team
+   A team belongs to a league by the TEXT of sport + country + bcm_competition
+   (the League Mapper has no foreign key; this mirrors how index.html links them).
+
+   Matching is EXACT after normalisation only: Unicode NFC, surrounding whitespace removed,
+   inner whitespace collapsed, case-insensitive. No accent folding, no punctuation stripping,
+   no similarity scores -- a team is never approved because it "looks close".
+   ===================================================================== */
+
+// Exact-match key for names (teams, countries, competitions).
+function nameKey(v) {
+  var s = clean(v);
+  try { s = s.normalize('NFC'); } catch (e) { /* old engine: keep as is */ }
+  return s.replace(/\s+/g, ' ').toLowerCase();
+}
+// Sport key: case, spacing and punctuation ignored ("Ice Hockey", "Icehockey", "ice-hockey").
+// Same idea as App.normalizeSport in index.html.
+function sportKey(v) { return nameKey(v).replace(/[^a-z0-9]/g, ''); }
+// League Mapper "not mapped" value: blank or N/A (same rule as isNA() in index.html).
+function isNA(v) { var s = clean(v).toUpperCase(); return s === '' || s === 'N/A' || s === 'NA'; }
+function leagueKeyOf(sport, country, competition) {
+  return sportKey(sport) + '\u0001' + nameKey(country) + '\u0001' + nameKey(competition);
+}
+
+/* Split "Team A - Team B" on the exact delimiter " - ".
+   Returns { ok, home, away, reason }. Exactly one delimiter and two non-empty sides are required;
+   anything else is ambiguous and is NOT guessed. */
+PDC.splitEvent = function (name) {
+  var s = clean(name).replace(/[\u00A0]/g, ' ');
+  if (!s) return { ok: false, reason: 'is empty' };
+  var parts = s.split(PDC.EVENT_SEPARATOR);
+  if (parts.length < 2) return { ok: false, reason: 'has no "' + PDC.EVENT_SEPARATOR.trim() + '" separator (expected "Team A - Team B")' };
+  if (parts.length > 2) return { ok: false, reason: 'contains ' + (parts.length - 1) + ' " - " separators, so home and away cannot be split safely' };
+  var home = parts[0].trim(), away = parts[1].trim();
+  if (!home || !away) return { ok: false, reason: 'has an empty team name' };
+  return { ok: true, home: home, away: away };
+};
+
+/* Build lookup indexes from raw League Mapper rows. */
+PDC.buildIndex = function (leagues, teams) {
+  var leagueIdx = new Map();   // leagueKey -> [league rows]
+  (leagues || []).forEach(function (l) {
+    if (!l) return;
+    var k = leagueKeyOf(l.sport, l.country, l.bcm_competition);
+    if (!leagueIdx.has(k)) leagueIdx.set(k, []);
+    leagueIdx.get(k).push(l);
+  });
+  // leagueKey -> { sr: Map(providerTeamKey -> Map(bcmTeamKey -> bcmTeamName)), bg: ... , rows:n }
+  var teamIdx = new Map();
+  (teams || []).forEach(function (t) {
+    if (!t) return;
+    var k = leagueKeyOf(t.sport, t.country, t.bcm_competition);
+    if (!teamIdx.has(k)) teamIdx.set(k, { sr: new Map(), bg: new Map(), rows: 0 });
+    var e = teamIdx.get(k);
+    e.rows++;
+    if (isNA(t.bcm_team)) return;                       // a mapping with no BCM team resolves nothing
+    var bcm = clean(t.bcm_team);
+    [['sr', t.betradar_team], ['bg', t.bg_team]].forEach(function (p) {
+      if (isNA(p[1])) return;
+      var pk = nameKey(p[1]);
+      var m = e[p[0]];
+      if (!m.has(pk)) m.set(pk, new Map());
+      m.get(pk).set(nameKey(bcm), bcm);
+    });
+  });
+  return { leagueIdx: leagueIdx, teamIdx: teamIdx, leagueCount: (leagues || []).length, teamCount: (teams || []).length };
+};
+
+PDC.setMappings = function (leagues, teams, source) {
+  PDC.mappings = { leagues: leagues || [], teams: teams || [], source: source || 'injected', loadedAt: new Date().toISOString(),
+                   index: PDC.buildIndex(leagues, teams) };
+  return PDC.mappings;
+};
+
+/* Resolve one provider team name inside ONE league. Never looks at another league. */
+function resolveTeam(leagueTeams, providerCode, providerTeam) {
+  var m = leagueTeams && leagueTeams[providerCode];
+  var hit = m ? m.get(nameKey(providerTeam)) : null;
+  if (!hit || !hit.size) return { status: 'unmapped' };
+  if (hit.size > 1) return { status: 'ambiguous', options: Array.from(hit.values()) };
+  return { status: 'mapped', bcm: Array.from(hit.values())[0] };
+}
+
+/* Verify one record against the index. Pure: returns { result, issue, details }.
+   details.unmappedTeams lists provider team names that need a mapping (for the next step). */
+PDC.verifyRecord = function (rec, index) {
+  var R = PDC.RESULT;
+  var out = { result: R.REVIEW, issue: '', details: { unmappedTeams: [] } };
+  function review(reason) { out.result = R.REVIEW; out.issue = reason; return out; }
+
+  // 1. Provider (from Feed_id only).
+  var provider = PDC.providerOf(rec.feedId);
+  if (!rec.feedId) return review('Missing Feed_id, so the provider is unknown');
+  if (provider !== PDC.PROVIDER_BG && provider !== PDC.PROVIDER_SR) {
+    return review('Unknown provider: Feed_id "' + rec.feedId + '" does not start with 1 (BetGenius), 7/8 or sr: (Sportradar)');
+  }
+  var code = provider === PDC.PROVIDER_BG ? 'bg' : 'sr';
+  var column = code === 'bg' ? 'bg_team' : 'betradar_team';
+
+  // 2. Required event data.
+  var missing = [];
+  if (!clean(rec.sport)) missing.push('sport_name');
+  if (!clean(rec.region)) missing.push('region_name');
+  if (!clean(rec.competition)) missing.push('competition_name');
+  if (missing.length) return review('Missing ' + missing.join(', ') + ', so the league cannot be identified');
+
+  // 3. Event names.
+  var pe = PDC.splitEvent(rec.mappedFeedEvent);
+  if (!pe.ok) return review('Invalid provider event (MappedFeedEvent ' + pe.reason + ')');
+  var be = PDC.splitEvent(rec.bcmEventName);
+  if (!be.ok) return review('Invalid BCM event (BCMEventName ' + be.reason + ')');
+
+  // 4. League: sport + country (region_name) + BCM competition (competition_name), exact.
+  var lk = leagueKeyOf(rec.sport, rec.region, rec.competition);
+  var leagues = index.leagueIdx.get(lk) || [];
+  var where = rec.region + ' / ' + rec.competition + ' (' + rec.sport + ')';
+  if (!leagues.length) {
+    out.result = R.HIGH;
+    out.issue = 'League Not Found: no League Mapper league for ' + where;
+    return out;
+  }
+  if (leagues.length > 1) return review('Ambiguous league: ' + leagues.length + ' League Mapper leagues match ' + where);
+
+  // 5. Resolve provider teams to BCM teams within THIS league only.
+  var lt = index.teamIdx.get(lk);
+  var sides = [
+    { side: 'home', prov: pe.home, bcmEvent: be.home },
+    { side: 'away', prov: pe.away, bcmEvent: be.away }
+  ];
+  sides.forEach(function (s) { s.res = resolveTeam(lt, code, s.prov); });
+
+  var bcmHomeK = nameKey(be.home), bcmAwayK = nameKey(be.away);
+  var critical = [], high = [], reviewNotes = [];
+  var mapped = sides.filter(function (s) { return s.res.status === 'mapped'; });
+
+  if (mapped.length === 2 && nameKey(mapped[0].res.bcm) === nameKey(mapped[1].res.bcm)) {
+    return review('Both provider teams resolve to the same BCM team "' + mapped[0].res.bcm + '"');
+  }
+  if (bcmHomeK === bcmAwayK) return review('BCM event has the same team on both sides');
+
+  var reversed = 0, same = 0;
+  sides.forEach(function (s) {
+    if (s.res.status === 'mapped') {
+      var k = nameKey(s.res.bcm);
+      var ownK = s.side === 'home' ? bcmHomeK : bcmAwayK;
+      var otherK = s.side === 'home' ? bcmAwayK : bcmHomeK;
+      if (k === ownK) { same++; }
+      else if (k === otherK) { reversed++; }
+      else {
+        critical.push('Team Mismatch: ' + provider + ' ' + s.side + ' team "' + s.prov + '" is mapped to BCM team "' +
+          s.res.bcm + '", but the BCM event has "' + s.bcmEvent + '"');
+      }
+    } else if (s.res.status === 'unmapped') {
+      out.details.unmappedTeams.push({ side: s.side, provider: provider, column: column, providerTeam: s.prov,
+                                       sport: rec.sport, country: rec.region, competition: rec.competition });
+      high.push('Unmapped Team: ' + provider + ' ' + s.side + ' team "' + s.prov + '" has no ' + column + ' mapping in ' + where);
+    } else {
+      reviewNotes.push('Ambiguous mapping: ' + provider + ' ' + s.side + ' team "' + s.prov + '" maps to several BCM teams (' +
+        s.res.options.join(', ') + ')');
+    }
+  });
+  if (reversed) {
+    critical.unshift('Home/Away Reversed: provider "' + rec.mappedFeedEvent + '" resolves to "' +
+      (sides[0].res.bcm || '?') + ' - ' + (sides[1].res.bcm || '?') + '", BCM event is "' + rec.bcmEventName + '"');
+  }
+
+  // 6. Overall result: Critical > High > Needs Review > Correct. All findings are listed.
+  if (critical.length) out.result = R.CRITICAL;
+  else if (high.length) out.result = R.HIGH;
+  else if (reviewNotes.length) out.result = R.REVIEW;
+  else if (same === 2) out.result = R.CORRECT;
+  else return review('Inconclusive result');
+  out.issue = critical.concat(high, reviewNotes).join('; ');
+  return out;
+};
+
+/* Run verification over EVERY record (never only the displayed rows). Returns counts. */
+PDC.verifyAll = function (records, index) {
+  var counts = { total: 0, Correct: 0, Critical: 0, High: 0, 'Needs Review': 0 };
+  (records || []).forEach(function (r) {
+    var v = PDC.verifyRecord(r, index);
+    r.status = v.result;
+    r.resultIssue = v.issue;
+    r.unmappedTeams = v.details.unmappedTeams;
+    r.provider = PDC.providerOf(r.feedId);
+    counts.total++;
+    counts[v.result] = (counts[v.result] || 0) + 1;
+  });
+  return counts;
+};
+
+/* Stable sort: Critical, High, Needs Review, Correct, then file order. */
+PDC.sortRecords = function (records) {
+  return records
+    .map(function (r, i) { return { r: r, i: i }; })
+    .sort(function (a, b) {
+      var oa = PDC.RESULT_ORDER[a.r.status], ob = PDC.RESULT_ORDER[b.r.status];
+      oa = oa === undefined ? 9 : oa; ob = ob === undefined ? 9 : ob;
+      return oa - ob || a.i - b.i;
+    })
+    .map(function (x) { return x.r; });
+};
+
+/* =====================================================================
+   League Mapper loader (production Supabase REST, GET only)
+   ===================================================================== */
+PDC.sourceConfig = function () {
+  var loaded = !!window.PDC_CONFIG && typeof window.PDC_CONFIG === 'object';
+  var c = loaded ? window.PDC_CONFIG : {};
+  return { url: String(c.supabaseUrl || PDC.PRODUCTION_SUPABASE_URL).replace(/\/+$/, ''), key: String(c.publishableKey || ''), loaded: loaded };
+};
+
+// Returns '' when the configuration is acceptable, otherwise the reason it is refused.
+PDC.checkSourceConfig = function (cfg) {
+  var host;
+  if (cfg.loaded === false) return 'Production Supabase configuration is missing.';
+  try { host = new URL(cfg.url).host.toLowerCase(); } catch (e) { return 'The Supabase URL is not valid.'; }
+  if (!/^https:\/\//i.test(cfg.url)) return 'The Supabase URL must use https.';
+  if (host !== 'ywfvifcityihcfvyeisd.supabase.co') return 'This build is configured for the League Mapper production project only.';
+  if (!cfg.key) return 'The production publishable key is missing.';
+  if (cfg.key === PDC.CONFIG_KEY_PLACEHOLDER) return 'The publishable key placeholder has not been replaced.';
+  if (/^sb_secret_/i.test(cfg.key) || /service_role/i.test(cfg.key)) return 'A secret / service-role key was supplied. Only a publishable key is allowed in the browser.';
+  if (/^eyJ/.test(cfg.key)) {
+    try {
+      var payload = JSON.parse(atob(cfg.key.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+      if (payload && payload.role && payload.role !== 'anon') return 'The supplied key has role "' + payload.role + '". Only the publishable (anon) key is allowed.';
+    } catch (e) { return 'The supplied key could not be checked.'; }
+  } else if (!/^sb_publishable_/.test(cfg.key)) {
+    return 'The supplied key is not a Supabase publishable key.';
+  }
+  return '';
+};
+
+function describeHttp(table, status, body) {
+  if (status === 401 || status === 403 || /42501|permission denied/i.test(body)) {
+    return 'Supabase refused read access to "' + table + '" (HTTP ' + status + '). Row Level Security does not allow this key to read it.';
+  }
+  if (status === 404 || /PGRST205|42P01|does not exist|Could not find the table/i.test(body)) {
+    return 'Table "' + table + '" does not exist in the production project.';
+  }
+  return 'Supabase returned HTTP ' + status + ' for "' + table + '".';
+}
+
+// Read every row of one canonical table (paged). This request is read-only and uses
+// the same public publishable key pattern as the existing League Mapper application.
+PDC.fetchTable = function (cfg, table, columns) {
+  var doFetch = PDC.fetchImpl || (window.fetch ? window.fetch.bind(window) : null);
+  if (!doFetch) return Promise.reject(new Error('This browser cannot make network requests.'));
+  var rows = [];
+  function page(offset) {
+    var url = cfg.url + '/rest/v1/' + table + '?select=' + columns.join(',') + '&order=id.asc&limit=' + PDC.PAGE_SIZE + '&offset=' + offset;
+    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, PDC.FETCH_TIMEOUT_MS);
+    return doFetch(url, {
+      method: 'GET',
+      headers: { apikey: cfg.key, Authorization: 'Bearer ' + cfg.key, Accept: 'application/json' },
+      signal: ctl ? ctl.signal : undefined
+    }).then(function (res) {
+      clearTimeout(timer);
+      if (!res.ok) return res.text().then(function (body) { throw new Error(describeHttp(table, res.status, body || '')); });
+      return res.json();
+    }, function (err) {
+      clearTimeout(timer);
+      throw new Error('Could not reach production League Mapper (' + (err && err.name === 'AbortError' ? 'timed out' : (err && err.message) || 'network error') + ').');
+    }).then(function (data) {
+      if (!Array.isArray(data)) throw new Error('Supabase sent an unexpected response for "' + table + '".');
+      rows = rows.concat(data);
+      return data.length < PDC.PAGE_SIZE ? rows : page(offset + PDC.PAGE_SIZE);
+    });
+  }
+  return page(0);
+};
+
+PDC.loadMappings = function () {
+  var cfg = PDC.sourceConfig();
+  var refusal = PDC.checkSourceConfig(cfg);
+  if (refusal) return Promise.reject(new Error(refusal));
+  return Promise.all([
+    PDC.fetchTable(cfg, 'leagues', ['id', 'sport', 'country', 'bcm_competition', 'betradar', 'betgenius']),
+    PDC.fetchTable(cfg, 'teams', ['id', 'sport', 'country', 'bcm_competition', 'bcm_team', 'betradar_team', 'bg_team'])
+  ]).then(function (r) {
+    // RLS returns 0 rows (not an error) to users who are not active members: never verify against nothing.
+    if (!r[0].length || !r[1].length) {
+      throw new Error('No League Mapper data was returned (' + r[0].length + ' leagues, ' + r[1].length + ' teams). Your account may not be active.');
+    }
+    return PDC.setMappings(r[0], r[1], cfg.url);
+  });
+};
+
+/* =====================================================================
+   File handling
+   ===================================================================== */
+PDC.setMessage = function (kind, text) {
+  var el = document.getElementById('pdc-message');
+  if (!el) return;
+  if (!text) { el.className = 'msg'; el.textContent = ''; return; }
+  el.className = 'msg show ' + kind;
+  el.textContent = text;
+};
+
+// Accepts a SheetJS workbook (used by loadFile and by tests). Updates state and the page.
+PDC.acceptWorkbook = function (wb, fileName) {
+  var res = PDC.parseWorkbook(wb);
+  PDC.fileName = fileName || '';
+  PDC.checked = false;   // a new file is unchecked until Check Events runs again
+  if (!res.ok) {
+    PDC.records = []; PDC.skippedEmpty = res.skippedEmpty || 0; PDC.loaded = false;
+    PDC.setMessage('error', 'This file was not accepted.\n' + res.errors.join('\n'));
+  } else {
+    PDC.records = res.records; PDC.skippedEmpty = res.skippedEmpty; PDC.loaded = true;
+    var extra = [];
+    if (res.skippedEmpty) extra.push(res.skippedEmpty + ' empty row' + (res.skippedEmpty === 1 ? '' : 's') + ' skipped');
+    var withIssues = res.records.filter(function (r) { return r.issue; }).length;
+    if (withIssues) extra.push(withIssues + ' record' + (withIssues === 1 ? '' : 's') + ' with input issues (see the Issue column)');
+    PDC.setMessage(extra.length ? 'info' : '', extra.join('. ') + (extra.length ? '.' : ''));
+  }
+  PDC.render();
+  return res;
+};
+
+PDC.loadFile = function (file) {
+  return new Promise(function (resolve) {
+    function rejectWith(msg) {
+      PDC.fileName = file ? file.name : '';
+      PDC.records = []; PDC.skippedEmpty = 0; PDC.loaded = false;
+      PDC.setMessage('error', 'This file was not accepted.\n' + msg);
+      PDC.render();
+      resolve({ ok: false, errors: [msg], records: [] });
+    }
+    if (!file) { resolve(null); return; }
+    if (!/\.(xlsx|xls)$/i.test(file.name)) { rejectWith('Please choose an Excel file (.xlsx or .xls).'); return; }
+    if (file.size > PDC.MAX_FILE_BYTES) { rejectWith('The file is larger than ' + Math.round(PDC.MAX_FILE_BYTES / 1048576) + ' MB.'); return; }
+    if (typeof XLSX === 'undefined') { rejectWith('The Excel library (vendor/xlsx-0.20.3.full.min.js) did not load.'); return; }
+    var reader = new FileReader();
+    reader.onerror = function () { rejectWith('The file could not be read.'); };
+    reader.onload = function (e) {
+      var wb;
+      try {
+        wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array', cellDates: false, raw: true });
+      } catch (err) {
+        rejectWith('The file could not be opened as an Excel workbook (' + (err && err.message ? err.message : err) + ').');
+        return;
+      }
+      resolve(PDC.acceptWorkbook(wb, file.name));
+    };
+    reader.readAsArrayBuffer(file);
+  });
+};
+
+/* =====================================================================
+   Rendering
+   ===================================================================== */
+PDC.render = function () {
+  var nameEl = document.getElementById('pdc-filename');
+  var countEl = document.getElementById('pdc-count');
+  var checkBtn = document.getElementById('pdc-check');
+  var tbody = document.getElementById('pdc-tbody');
+  var summary = document.getElementById('pdc-summary');
+  if (!tbody) return;
+
+  nameEl.textContent = PDC.fileName || 'none selected';
+  nameEl.className = PDC.fileName ? '' : 'muted';
+  countEl.textContent = PDC.loaded ? String(PDC.records.length) : '\u2013';
+  countEl.className = PDC.loaded ? '' : 'muted';
+
+  checkBtn.disabled = !PDC.loaded || PDC.checking;
+  checkBtn.textContent = PDC.checking ? 'Checking\u2026' : 'Check Events';
+
+  // After a check, rows are shown Critical, High, Needs Review, Correct (sorting never drops a record).
+  var recs = PDC.checked ? PDC.sortRecords(PDC.records) : PDC.records;
+  var withIssues = recs.filter(function (r) { return r.issue; }).length;
+  var truncated = recs.length > PDC.MAX_RENDER_ROWS;
+  var notice = document.getElementById('pdc-truncated');
+  function n(s) { return recs.filter(function (r) { return r.status === s; }).length; }
+  var head = PDC.checked
+    ? '<span>Total checked: <b>' + recs.length + '</b></span>' +
+      '<span>Correct: <b>' + n('Correct') + '</b></span>' +
+      '<span>Critical: <b>' + n('Critical') + '</b></span>' +
+      '<span>High: <b>' + n('High') + '</b></span>' +
+      '<span>Needs Review: <b>' + n('Needs Review') + '</b></span>'
+    : '<span>Total records: <b>' + recs.length + '</b></span>' +
+      '<span>Pending: <b>' + n(PDC.STATUS_PENDING) + '</b></span>' +
+      (withIssues ? '<span>With input issues: <b>' + withIssues + '</b></span>' : '');
+  summary.innerHTML = head +
+    (PDC.loaded && PDC.skippedEmpty ? '<span>Empty rows skipped: <b>' + PDC.skippedEmpty + '</b></span>' : '') +
+    (truncated ? '<span>Displayed: <b>' + PDC.MAX_RENDER_ROWS + '</b> of <b>' + recs.length + '</b></span>' : '');
+  if (notice) {
+    if (truncated) {
+      notice.textContent = 'Display limited to the first ' + PDC.MAX_RENDER_ROWS + ' of ' + recs.length +
+        ' records. All ' + recs.length + ' records are loaded and will be processed by Check Events.';
+      notice.className = 'msg show info';
+    } else { notice.textContent = ''; notice.className = 'msg'; }
+  }
+
+  if (!recs.length) {
+    tbody.innerHTML = '<tr><td class="empty" colspan="8">No records. Upload a BCM Clone Report to begin.</td></tr>';
+    return;
+  }
+  // Display only: verification never reads from this slice.
+  var shown = truncated ? recs.slice(0, PDC.MAX_RENDER_ROWS) : recs;
+  var dash = '<span class="dash">\u2014</span>';
+  var html = shown.map(function (r) {
+    var issue = [r.resultIssue, r.issue ? 'Input: ' + r.issue : ''].filter(Boolean).join('; ');
+    var unmapped = (r.unmappedTeams || []).map(function (u) {
+      return '<div class="unmapped">Unmapped ' + esc(u.provider) + ' team: <b>' + esc(u.providerTeam) + '</b> (' + esc(u.side) + ')</div>';
+    }).join('');
+    var cls = 'res-' + String(r.status).toLowerCase().replace(/\s+/g, '-');
+    return '<tr class="' + cls + '">' +
+      '<td class="nowrap">' + (r.id ? esc(r.id) : dash) + '</td>' +
+      '<td>' + (r.competition ? esc(r.competition) : dash) + '</td>' +
+      '<td>' + (r.region ? esc(r.region) : dash) + '</td>' +
+      '<td>' + (r.mappedFeedEvent ? esc(r.mappedFeedEvent) : dash) + '</td>' +
+      '<td>' + (r.bcmEventName ? esc(r.bcmEventName) : dash) + '</td>' +
+      '<td class="nowrap">' + (r.provider ? esc(r.provider) : dash) + '</td>' +
+      '<td class="nowrap"><span class="badge ' + cls + '">' + esc(r.status) + '</span></td>' +
+      '<td class="issue">' + esc(issue) + unmapped + '</td>' +
+      '</tr>';
+  });
+  if (recs.length > shown.length) {
+    html.push('<tr class="pdc-truncated-row"><td class="empty" colspan="8">Display limited: showing the first ' + shown.length + ' of ' +
+      recs.length + ' records. The remaining ' + (recs.length - shown.length) + ' are loaded and included in Check Events.</td></tr>');
+  }
+  tbody.innerHTML = html.join('');
+};
+
+/* =====================================================================
+   Check Events: load League Mapper mappings (once), then verify EVERY loaded record.
+   Nothing is written anywhere; mappings are never created or changed here.
+   Returns a Promise resolving to { ok, counts?, error? }.
+   ===================================================================== */
+PDC.checkEvents = function () {
+  if (!PDC.loaded || !PDC.records.length) {
+    PDC.setMessage('error', 'Upload a BCM Clone Report first.');
+    return Promise.resolve({ ok: false, error: 'no records' });
+  }
+  if (PDC.checking) return Promise.resolve({ ok: false, error: 'already checking' });
+  if (!PDC.isActiveUser()) {
+    PDC.setMessage('error', 'League Mapper session not found. Open this tool from inside League Mapper after signing in.');
+    return Promise.resolve({ ok: false, error: 'League Mapper session not found' });
+  }
+  PDC.checking = true;
+  PDC.setMessage('info', PDC.mappings ? 'Checking events\u2026' : 'Loading League Mapper mappings\u2026');
+  PDC.render();
+  // Existing League Mapper login is a browser session only; mappings are read-only.
+  var ready = PDC.mappings ? Promise.resolve(PDC.mappings) : PDC.loadMappings();
+  return ready.then(function (m) {
+    var counts = PDC.verifyAll(PDC.records, m.index);   // the full list, not the displayed rows
+    PDC.checked = true;
+    PDC.checking = false;
+    PDC.setMessage(counts.Critical || counts.High ? 'error' : 'info',
+      'Checked ' + counts.total + ' records against ' + m.index.leagueCount + ' leagues and ' + m.index.teamCount +
+      ' team mappings: ' + counts.Correct + ' Correct, ' + counts.Critical + ' Critical, ' + counts.High + ' High, ' +
+      counts['Needs Review'] + ' Needs Review.');
+    PDC.render();
+    return { ok: true, counts: counts };
+  }, function (err) {
+    PDC.checking = false;
+    var msg = (err && err.message) || String(err);
+    // Blocked: records stay Pending; nothing is guessed.
+    PDC.setMessage('error', 'Events were not checked. ' + msg + '\nAll records remain Pending.');
+    PDC.render();
+    return { ok: false, error: msg };
+  });
+};
+
+/* =====================================================================
+   Existing League Mapper session bridge (same-origin iframe)
+   ===================================================================== */
+PDC.auth = null;
+PDC.sessionUser = null;
+PDC.isActiveUser = function () { return !!(PDC.sessionUser && PDC.sessionUser.id != null && PDC.sessionUser.username); };
+PDC.renderAuth = function () {
+  var required = document.getElementById('pdc-session-required');
+  var main = document.getElementById('pdc-main');
+  var bar = document.getElementById('pdc-userbar');
+  var user = document.getElementById('pdc-user');
+  if (required) required.hidden = PDC.isActiveUser();
+  if (main) main.hidden = !PDC.isActiveUser();
+  if (bar) bar.hidden = !PDC.isActiveUser();
+  if (user) user.textContent = PDC.isActiveUser() ? PDC.sessionUser.username : '';
+};
+PDC.readLeagueMapperSession = function () {
+  try {
+    var raw = window.sessionStorage.getItem('League & Team Mapper_session');
+    if (!raw && window.parent && window.parent !== window) {
+      raw = window.parent.sessionStorage.getItem('League & Team Mapper_session');
+    }
+    PDC.sessionUser = raw ? JSON.parse(raw) : null;
+  } catch (e) { PDC.sessionUser = null; }
+  PDC.renderAuth();
+};
+
+// Everything obtained while signed in is dropped on sign-out or loss of access.
+PDC.clearSessionData = function () {
+  PDC.mappings = null;
+  PDC.reset();
+};
+
+PDC.reset = function () {
+  PDC.checked = false; PDC.checking = false;
+  PDC.records = []; PDC.fileName = ''; PDC.skippedEmpty = 0; PDC.loaded = false;
+  PDC.setMessage('', '');
+  PDC.render();
+};
+
+/* =====================================================================
+   Start-up
+   ===================================================================== */
+PDC.init = function () {
+  // Follow the console's dark-mode choice if it was saved (read only; never written here).
+  try { if (window.localStorage && localStorage.getItem('League & Team Mapper_dark') === '1') document.documentElement.classList.add('dark'); } catch (e) { /* storage blocked */ }
+  var input = document.getElementById('pdc-file');
+  input.addEventListener('change', function (e) {
+    var f = e.target.files && e.target.files[0];
+    if (f) PDC.loadFile(f);
+  });
+  document.getElementById('pdc-check').addEventListener('click', PDC.checkEvents);
+
+  // No separate PDC credentials: read the existing League Mapper session.
+  PDC.readLeagueMapperSession();
+
+  PDC.render();
+  if (typeof XLSX === 'undefined') {
+    PDC.setMessage('error', 'The Excel library (vendor/xlsx-0.20.3.full.min.js) did not load, so files cannot be read.');
+  }
+
+  var cfg = PDC.sourceConfig();
+  PDC.authConfigProblem = PDC.checkSourceConfig(cfg);
+  if (PDC.authConfigProblem) {
+    PDC.setMessage('error', PDC.authConfigProblem);
+    return;
+  }
+  if (!PDC.isActiveUser()) {
+    PDC.renderAuth();
+    return;
+  }
+  PDC.renderAuth();
+};
+
+PDC.normalizeHeader = normalizeHeader;
+PDC.identifierText = identifierText;
+PDC.nameKey = nameKey;
+window.PDC = PDC;
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', PDC.init);
+else PDC.init();
+
+})();
+</script>
+</body>
+</html>
