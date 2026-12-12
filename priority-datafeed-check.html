@@ -29,7 +29,9 @@ if (window.PDC_IS_LOCAL_ORIGIN(window.location)) {
   document.write('<script src="pdc-config.local.js" onerror="this.remove()"><\/script>');
 }
 </script>
-<!-- Minimal invite-only Supabase Auth for this module (no sign-up). -->
+<!-- Minimal invite-only Supabase Auth for this module (no sign-up).
+     Currently NOT used: PDC.AUTH_REQUIRED is false, so sign-in is bypassed. -->
+
 <script src="pdc_auth.js"></script>
 <style>
 :root{
@@ -138,7 +140,8 @@ button.secondary{padding:7px 14px;border:1px solid var(--border);border-radius:8
   </form>
 </section>
 
-<!-- Main screen: shown only to signed-in users with an ACTIVE profile. -->
+<!-- Main screen: shown at once while sign-in is bypassed (PDC.AUTH_REQUIRED false);
+     otherwise only to signed-in users with an ACTIVE profile. -->
 <div id="pdc-main" hidden>
 <section class="panel" id="pdc-upload">
   <label for="pdc-file">BCM Clone Report (Excel)</label>
@@ -225,6 +228,11 @@ var PDC = {
   CONFIG_KEY_PLACEHOLDER: 'REPLACE_WITH_DEV_PUBLISHABLE_KEY',
   DEV_SUPABASE_URL: 'https://fjmnvmrciyjnovtkrwlb.supabase.co',
   BLOCKED_HOSTS: ['ywfvifcityihcfvyeisd.supabase.co'],   // production League Mapper project
+  /* Sign-in switch. false = sign-in is bypassed: the page opens on the upload screen and
+     Check Events reads leagues/teams with the publishable key only (sent as "apikey", no
+     user token), so it works only while the project allows anonymous reads of those two
+     tables. true = the invite-only Supabase Auth flow (pdc_auth.js) is required again. */
+  AUTH_REQUIRED: false,
   PAGE_SIZE: 1000,
   FETCH_TIMEOUT_MS: 20000,
   mappings: null,          // { leagues:[], teams:[], source, loadedAt } once loaded
@@ -758,26 +766,33 @@ function describeHttp(table, status, body) {
 }
 
 // Read every row of one table (paged). Only the columns verification needs are requested.
-// Authorization carries the signed-in user's ACCESS TOKEN (from PDC.auth). The publishable
-// key is sent only as "apikey" and is never used as the bearer token; with no user token
-// nothing is requested. A 401 triggers one token refresh and one retry.
+// The publishable key is sent only as "apikey" and is never used as the bearer token.
+// Sign-in required (PDC.AUTH_REQUIRED): Authorization carries the signed-in user's ACCESS
+//   TOKEN; with no user token nothing is requested; a 401 triggers one refresh and one retry.
+// Sign-in bypassed: no Authorization header, so the request runs as the anonymous role.
 PDC.fetchTable = function (cfg, table, columns) {
   var doFetch = PDC.fetchImpl || (window.fetch ? window.fetch.bind(window) : null);
   if (!doFetch) return Promise.reject(new Error('This browser cannot make network requests.'));
-  if (!PDC.auth || typeof PDC.auth.getAccessToken !== 'function') return Promise.reject(new Error('You are not signed in.'));
+  var signedIn = !!PDC.AUTH_REQUIRED;
+  if (signedIn && (!PDC.auth || typeof PDC.auth.getAccessToken !== 'function')) return Promise.reject(new Error('You are not signed in.'));
   var rows = [];
   function call(url, token, retried) {
-    if (!token || token === cfg.key || /^sb_(publishable|secret)_/.test(token)) {
-      return Promise.reject(new Error('No signed-in user token is available. Sign in again.'));
+    var headers = { apikey: cfg.key, Accept: 'application/json' };
+    if (signedIn) {
+      if (!token || token === cfg.key || /^sb_(publishable|secret)_/.test(token)) {
+        return Promise.reject(new Error('No signed-in user token is available. Sign in again.'));
+      }
+      headers.Authorization = 'Bearer ' + token;
     }
     var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctl) ctl.abort(); }, PDC.FETCH_TIMEOUT_MS);
     return doFetch(url, {
       method: 'GET',
-      headers: { apikey: cfg.key, Authorization: 'Bearer ' + token, Accept: 'application/json' },
+      headers: headers,
       signal: ctl ? ctl.signal : undefined
     }).then(function (res) {
       clearTimeout(timer);
+      if (!signedIn) return res;                          // errors are reported by describeHttp below
       if (res.status === 401 && !retried) {
         return PDC.auth.handleUnauthorized().then(function (fresh) {
           if (!fresh) throw new Error('Your session has expired. Please sign in again.');
@@ -793,7 +808,8 @@ PDC.fetchTable = function (cfg, table, columns) {
   }
   function page(offset) {
     var url = cfg.url + '/rest/v1/' + table + '?select=' + columns.join(',') + '&order=id.asc&limit=' + PDC.PAGE_SIZE + '&offset=' + offset;
-    return PDC.auth.getAccessToken().then(function (token) { return call(url, token, false); }).then(function (res) {
+    var token = signedIn ? PDC.auth.getAccessToken() : Promise.resolve(null);
+    return token.then(function (t) { return call(url, t, false); }).then(function (res) {
       if (!res.ok) return res.text().then(function (b) { throw new Error(describeHttp(table, res.status, b || '')); });
       return res.json();
     }).then(function (data) {
@@ -815,7 +831,9 @@ PDC.loadMappings = function () {
   ]).then(function (r) {
     // RLS returns 0 rows (not an error) to users who are not active members: never verify against nothing.
     if (!r[0].length || !r[1].length) {
-      throw new Error('No League Mapper data was returned (' + r[0].length + ' leagues, ' + r[1].length + ' teams). Your account may not be active.');
+      throw new Error('No League Mapper data was returned (' + r[0].length + ' leagues, ' + r[1].length + ' teams). ' +
+        (PDC.AUTH_REQUIRED ? 'Your account may not be active.'
+                           : 'Row Level Security may not allow anonymous reads of these tables.'));
     }
     return PDC.setMappings(r[0], r[1], cfg.url);
   });
@@ -968,19 +986,22 @@ PDC.checkEvents = function () {
     return Promise.resolve({ ok: false, error: 'no records' });
   }
   if (PDC.checking) return Promise.resolve({ ok: false, error: 'already checking' });
-  if (!PDC.isActiveUser()) {
+  if (PDC.AUTH_REQUIRED && !PDC.isActiveUser()) {
     PDC.setMessage('error', 'Sign in with an active account to check events.');
     return Promise.resolve({ ok: false, error: 'not signed in as an active user' });
   }
   PDC.checking = true;
   PDC.setMessage('info', PDC.mappings ? 'Checking events\u2026' : 'Loading League Mapper mappings\u2026');
   PDC.render();
-  // Re-check the profile on the server before every check, so an account disabled
-  // after sign-in cannot keep verifying with cached access.
-  var ready = Promise.resolve(PDC.auth.refreshProfile()).then(function (gate) {
-    if (gate !== 'active') throw new Error('Your account is not active (' + gate + ').');
-    return PDC.mappings ? PDC.mappings : PDC.loadMappings();
-  });
+  function mappingsReady() { return PDC.mappings ? PDC.mappings : PDC.loadMappings(); }
+  // With sign-in required, re-check the profile on the server before every check, so an
+  // account disabled after sign-in cannot keep verifying with cached access.
+  var ready = PDC.AUTH_REQUIRED
+    ? Promise.resolve(PDC.auth.refreshProfile()).then(function (gate) {
+        if (gate !== 'active') throw new Error('Your account is not active (' + gate + ').');
+        return mappingsReady();
+      })
+    : Promise.resolve().then(mappingsReady);
   return ready.then(function (m) {
     var counts = PDC.verifyAll(PDC.records, m.index);   // the full list, not the displayed rows
     PDC.checked = true;
@@ -1109,8 +1130,19 @@ PDC.init = function () {
     PDC.setMessage('error', 'The Excel library (vendor/xlsx-0.20.3.full.min.js) did not load, so files cannot be read.');
   }
 
-  // ---- start authentication (development project only; same checks as the data loader) ----
   var cfg = PDC.sourceConfig();
+
+  // ---- sign-in bypassed: open the main screen; report a configuration problem up front ----
+  if (!PDC.AUTH_REQUIRED) {
+    PDC.authConfigProblem = PDC.checkSourceConfig(cfg);
+    document.getElementById('pdc-main').hidden = false;
+    var note = document.getElementById('pdc-auth-message');
+    note.textContent = PDC.authConfigProblem;
+    note.className = 'msg' + (PDC.authConfigProblem ? ' show error' : '');
+    return;
+  }
+
+  // ---- start authentication (development project only; same checks as the data loader) ----
   PDC.authConfigProblem = typeof window.PDC_AUTH === 'undefined' ? 'The sign-in helper (pdc_auth.js) did not load.' : PDC.checkSourceConfig(cfg);
   if (PDC.authConfigProblem) { PDC.renderAuth({ gate: 'notConfigured', message: '' }); return; }
   PDC.attachAuth(window.PDC_AUTH.create({ url: cfg.url, key: cfg.key }));
