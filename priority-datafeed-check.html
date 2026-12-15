@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -12,7 +12,7 @@
      Only external dependency: the project's local SheetJS copy (vendor/xlsx-0.20.3.full.min.js),
      the same file multi-sport-fixtures-manager.html uses. All JavaScript lives in the PDC namespace. -->
 <script src="vendor/xlsx-0.20.3.full.min.js"></script>
-<!-- Configuration: window.PDC_CONFIG = { supabaseUrl, publishableKey } (DEVELOPMENT project only).
+<!-- Configuration: window.PDC_CONFIG = { supabaseUrl, publishableKey } (explicit project URL required).
      1. pdc-config.js        committed, used by the hosted (GitHub Pages) page.
      2. pdc-config.local.js  NOT committed, requested only on localhost / file:// and, when present,
                              replaces the hosted object. Never requested on GitHub Pages (no 404).
@@ -68,6 +68,12 @@ input[type=file]{display:block;width:100%;max-width:560px;padding:9px 10px;borde
 button.primary{padding:9px 18px;border:none;border-radius:8px;background:var(--accent);color:#fff;font-size:14px;font-weight:600;font-family:var(--font);cursor:pointer;}
 button.primary:hover:not(:disabled){background:var(--accent-hover);}
 button.primary:disabled{opacity:.5;cursor:not-allowed;}
+#pdc-change{display:none;}
+#pdc-upload.compact{padding:10px 20px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;}
+#pdc-upload.compact>label,#pdc-upload.compact>input[type=file],#pdc-upload.compact>.hint{display:none;}
+#pdc-upload.compact .file-info,#pdc-upload.compact .msg,#pdc-upload.compact .actions{margin-top:0;}
+#pdc-upload.compact .msg{padding:6px 12px;flex:1 1 320px;}
+#pdc-upload.compact #pdc-change{display:inline-block;}
 .msg{margin-top:14px;padding:10px 14px;border-radius:8px;border:1px solid transparent;font-size:13.5px;display:none;white-space:pre-line;}
 .msg.show{display:block;}
 .msg.error{background:var(--danger-soft);border-color:var(--danger);color:var(--danger);}
@@ -98,6 +104,54 @@ button.secondary{padding:7px 14px;border:1px solid var(--border);border-radius:8
 #pdc-auth-message{margin:0 0 12px;}
 #pdc-retry{margin:0 0 12px;}
 .dash{color:var(--text-faint);}
+:root{--accent:#075985;--accent-hover:#0c4a6e;--success:#115e59;--danger:#991b1b;--warn:#854d0e;--text-faint:#475569;--control-border:#64748b;}
+html.dark{color-scheme:dark;--control-border:#94a3b8;--text-faint:#cbd5e1;}
+html.dark button.primary{color:#0f172a;}
+.result-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin:12px 0;}
+.result-tools label{margin:0;}
+.result-tools input,.result-tools select{display:block;padding:6px 8px;max-width:100%;border:1px solid var(--control-border);border-radius:6px;background:var(--surface);color:var(--text);font:inherit;}
+.result-tools button{border-color:var(--control-border);}
+.result-tools button:disabled{color:var(--text-dim);border-style:dashed;cursor:not-allowed;}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px;}
+/* ---- interactive layer ---- */
+#pdc-upload{transition:border-color .15s,background .15s;}
+#pdc-upload.dragging{border:2px dashed var(--accent);background:var(--accent-soft);}
+.drop-hint{color:var(--text-dim);font-size:12.5px;margin-top:4px;}
+#pdc-upload.compact .drop-hint{display:none;}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px;}
+.chips:empty{display:none;}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid var(--control-border);border-radius:999px;background:var(--surface);color:var(--text);font:inherit;font-weight:600;cursor:pointer;transition:background .12s,transform .12s;}
+.chip:hover{background:var(--surface-alt);transform:translateY(-1px);}
+.chip b{font-size:15px;}
+.chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff;}
+html.dark .chip[aria-pressed=true]{color:#0f172a;}
+.chip.res-critical{border-left:5px solid var(--danger);}
+.chip.res-high{border-left:5px solid var(--warn);}
+.chip.res-needs-review{border-left:5px solid var(--accent);}
+.chip.res-correct{border-left:5px solid var(--success);}
+tbody tr[data-k]{cursor:pointer;}
+tbody tr[data-k]>td:first-child{box-shadow:inset 4px 0 var(--border);}
+tr.res-critical>td:first-child{box-shadow:inset 4px 0 var(--danger)!important;}
+tr.res-high>td:first-child{box-shadow:inset 4px 0 var(--warn)!important;}
+tr.res-needs-review>td:first-child{box-shadow:inset 4px 0 var(--accent)!important;}
+tr.res-correct>td:first-child{box-shadow:inset 4px 0 var(--success)!important;}
+tbody tr[aria-expanded=true]{background:var(--accent-soft);}
+.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+tr[aria-expanded=true] .clamp{-webkit-line-clamp:unset;display:block;}
+tr.detail,tr.detail:hover{background:var(--surface-alt);cursor:default;}
+tr.detail td{padding:12px 16px;}
+.detail dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:0;}
+.detail dt{color:var(--text-dim);font-weight:600;}
+.detail dd{margin:0;overflow-wrap:anywhere;}
+.detail ul{margin:0;padding-left:18px;}
+th[data-sort]{cursor:pointer;user-select:none;}
+th[data-sort]:hover{background:var(--accent-soft);}
+th[aria-sort]::after{content:" \25B2";color:var(--accent);font-size:11px;}
+th[data-sort]:not([aria-sort])::after{content:" \21C5";color:var(--text-faint);font-size:11px;}
+button.primary.busy::before{content:"";display:inline-block;width:12px;height:12px;margin-right:8px;vertical-align:-1px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:pdcspin .7s linear infinite;}
+@keyframes pdcspin{to{transform:rotate(360deg);}}
+.kbd{display:inline-block;padding:0 5px;border:1px solid var(--control-border);border-radius:4px;font-size:11px;}
+@media (prefers-reduced-motion:reduce){.chip,#pdc-upload{transition:none;}button.primary.busy::before{animation:none;}}
 </style>
 </head>
 <body>
@@ -147,6 +201,7 @@ button.secondary{padding:7px 14px;border:1px solid var(--border);border-radius:8
   <label for="pdc-file">BCM Clone Report (Excel)</label>
   <input type="file" id="pdc-file" accept=".xlsx,.xls">
   <div class="hint">Worksheet <code>Cloned_events_details</code>. Dates are read as DD/MM/YYYY and shown exactly as in the file (no timezone change).</div>
+  <div class="drop-hint">You can also drag and drop the Excel file onto this panel.</div>
   <div class="file-info" id="pdc-file-info" aria-live="polite">
     <span>File: <b id="pdc-filename" class="muted">none selected</b></span>
     <span>Records detected: <b id="pdc-count" class="muted">&ndash;</b></span>
@@ -154,25 +209,46 @@ button.secondary{padding:7px 14px;border:1px solid var(--border);border-radius:8
   <div class="msg" id="pdc-message" role="alert"></div>
   <div class="actions">
     <button type="button" class="primary" id="pdc-check" disabled>Check Events</button>
+    <button type="button" id="pdc-change">Change file</button>
   </div>
 </section>
 
 <section class="panel" id="pdc-results">
   <h2 class="panel-title">Results</h2>
+  <div class="chips" id="pdc-chips" role="group" aria-label="Filter by result"></div>
   <div class="summary" id="pdc-summary" aria-live="polite"></div>
-  <div class="msg" id="pdc-truncated" role="status" style="margin:0 0 12px;"></div>
-  <div class="table-wrap">
+  <div class="result-tools">
+    <label>Search records <span class="kbd" title="Press / to jump to search">/</span><input type="search" id="pdc-search"></label>
+    <label>Severity<select id="pdc-severity"><option value="">All severities</option><option>Critical</option><option>High</option><option>Needs Review</option><option>Correct</option><option>Pending</option></select></label>
+    <label>Provider<select id="pdc-provider"><option value="">All providers</option><option>Sportradar</option><option>BetGenius</option><option>Unknown</option></select></label>
+    <label>Sort by<select id="pdc-sort"><option value="severity">Severity (highest first)</option><option value="row">Source row</option><option value="date">Date (earliest first)</option><option value="provider">Provider (A–Z)</option><option value="competition">Competition (A–Z)</option></select></label>
+    <label>Rows per page<select id="pdc-size"><option>50</option><option>100</option><option>250</option></select></label>
+    <button type="button" class="secondary" id="pdc-reset" disabled>Reset filters</button>
+  </div>
+  <div class="result-tools">
+    <button type="button" class="secondary" id="pdc-export-all">Export all CSV</button>
+    <button type="button" class="secondary" id="pdc-export-filtered">Export filtered CSV</button>
+    <span id="pdc-cache"></span><button type="button" class="secondary" id="pdc-refresh">Refresh mappings</button>
+  </div>
+  <nav class="result-tools" aria-label="Results pages">
+    <button type="button" class="secondary" id="pdc-prev">Previous</button>
+    <span role="status" id="pdc-page"></span>
+    <button type="button" class="secondary" id="pdc-next">Next</button>
+  </nav>
+  <div class="table-wrap" role="region" aria-label="Result records" tabindex="0">
     <table id="pdc-table">
       <thead>
         <tr>
           <th>BCM ID</th>
-          <th>Competition</th>
+          <th data-sort="competition" tabindex="0">Competition</th>
           <th>Country</th>
           <th>Provider Event</th>
           <th>BCM Event</th>
-          <th>Provider</th>
-          <th>Result</th>
+          <th data-sort="provider" tabindex="0">Provider</th>
+          <th data-sort="severity" tabindex="0">Result</th>
           <th>Issue</th>
+          <th data-sort="row" tabindex="0">Source row</th>
+          <th data-sort="date" tabindex="0">Start date</th>
         </tr>
       </thead>
       <tbody id="pdc-tbody"></tbody>
@@ -207,9 +283,6 @@ var PDC = {
   // identify the League Mapper records. event_name is recognised but optional.
   REQUIRED: ['id', 'startTime', 'sport', 'region', 'competition', 'feedId', 'mappedFeedEvent', 'bcmEventName'],
   MAX_FILE_BYTES: 30 * 1024 * 1024,
-  // DISPLAY limit only: the table shows at most this many rows. PDC.records always holds every
-  // parsed record, and Check Events works on PDC.records, never on the displayed rows.
-  MAX_RENDER_ROWS: 5000,
   STATUS_PENDING: 'Pending',
 
   /* ---- verification vocabulary ---- */
@@ -220,14 +293,11 @@ var PDC = {
   RESULT_ORDER: { 'Critical': 0, 'High': 1, 'Needs Review': 2, 'Correct': 3, 'Pending': 4 },
   EVENT_SEPARATOR: ' - ',
 
-  /* ---- League Mapper source (read-only). DEVELOPMENT project only. ----
-     The publishable key is NOT stored in this file. It comes from pdc-config.js (hosted, committed)
-     or pdc-config.local.js (local only, not committed), both in the form:
-       window.PDC_CONFIG = { supabaseUrl: 'https://<dev-ref>.supabase.co', publishableKey: 'sb_publishable_...' };
-     Production and any non-publishable (service-role / secret) key are refused. */
+  /* ---- League Mapper source (read-only). ----
+     The hosted pdc-config.js points to production. A local override can select another project.
+     Both must specify supabaseUrl and the matching publishable key. */
   CONFIG_KEY_PLACEHOLDER: 'REPLACE_WITH_DEV_PUBLISHABLE_KEY',
-  DEV_SUPABASE_URL: 'https://fjmnvmrciyjnovtkrwlb.supabase.co',
-  BLOCKED_HOSTS: ['ywfvifcityihcfvyeisd.supabase.co'],   // production League Mapper project
+  BLOCKED_HOSTS: [],   // no blocked hosts: the League Mapper (league-mapping) project is allowed; the page only issues GET reads
   /* Sign-in switch. false = sign-in is bypassed: the page opens on the upload screen and
      Check Events reads leagues/teams with the publishable key only (sent as "apikey", no
      user token), so it works only while the project allows anonymous reads of those two
@@ -283,14 +353,17 @@ function identifierText(v, label) {
     if (!isFinite(v)) return { text: String(v), issue: label + ' is not a valid number' };
     if (Number.isInteger(v)) {
       var t = (v < 0 ? '-' : '') + BigInt(Math.abs(v)).toString();
-      if (Math.abs(v) > Number.MAX_SAFE_INTEGER) {
+      if (Math.abs(v) >= 1e15) {
         return { text: t, issue: label + ' is stored in Excel as a number with more than 15 digits; digits may already be lost in the file (store it as text)' };
       }
       return { text: t, issue: '' };
     }
     return { text: String(v), issue: label + ' is not a whole number' };
   }
-  var s = clean(v);
+  var s = normalizeHeader(v); // trim the edges only; retain internal characters for diagnosis
+  if (/[\s\u200B-\u200D\u2060]/.test(s)) {
+    return { text: s, issue: label + ' contains internal whitespace' };
+  }
   if (/^[+-]?\d+(?:[.,]\d+)?e[+-]?\d+$/i.test(s)) {
     return { text: s, issue: label + ' is in scientific notation in the file; digits may be missing' };
   }
@@ -322,9 +395,10 @@ PDC.parseStartTime = function (value, date1904) {
     if (date1904 && isFinite(value)) value += 1462;
     // Anything below 61 would hit the 1900 leap-year quirk and is not a real event date.
     if (!isFinite(value) || value < 61 || value > 2958465) return bad;
-    // Round to whole seconds (removes floating-point noise), then drop the seconds,
-    // so 14:30:40 shows 14:30 -- the same as a text time "14:30:40".
-    var totalMin = Math.floor(Math.round(value * 86400) / 60);
+    // Truncate the seconds. Correct only serial-number floating-point noise at an exact minute.
+    var minutes = value * 1440;
+    var nearest = Math.round(minutes);
+    var totalMin = Math.abs(minutes - nearest) <= minutes * Number.EPSILON ? nearest : Math.floor(minutes);
     var dt = new Date(Date.UTC(1899, 11, 30) + totalMin * 60000);  // pure arithmetic, no local timezone involved
     y = dt.getUTCFullYear(); mo = dt.getUTCMonth() + 1; d = dt.getUTCDate();
     h = dt.getUTCHours(); mi = dt.getUTCMinutes();
@@ -371,8 +445,9 @@ PDC.parseStartTime = function (value, date1904) {
    Applied to the exact identifier text from identifierText(), so no digit is lost first.
    ===================================================================== */
 PDC.providerOf = function (feedId) {
-  var s = clean(feedId).replace(/\s+/g, '');
+  var s = normalizeHeader(feedId);
   if (!s) return '';
+  if (/[\s\u200B-\u200D\u2060]/.test(s)) return 'Unknown';
   if (/^sr:/i.test(s)) return PDC.PROVIDER_SR;
   s = s.replace(/^'/, '').replace(/\.0+$/, '');
   if (!/^\d+$/.test(s)) return 'Unknown';
@@ -390,22 +465,54 @@ PDC.providerOf = function (feedId) {
    Text cells keep their exact stored text, so identifiers are never re-interpreted.
    ===================================================================== */
 PDC.readSheetRows = function (ws) {
-  var out = { rows: [], firstRowNo: 1 };
+  var out = { rows: [], rowNumbers: [], firstRowNo: 1, lastRowNo: 0 };
   if (!ws || !ws['!ref']) return out;
-  var range;
-  try { range = XLSX.utils.decode_range(ws['!ref']); } catch (e) { return out; }
-  var dense = Array.isArray(ws['!data']);
-  out.firstRowNo = range.s.r + 1;
-  for (var r = range.s.r; r <= range.e.r; r++) {
-    var line = [];
-    for (var c = range.s.c; c <= range.e.c; c++) {
-      var cellObj = dense ? (ws['!data'][r] && ws['!data'][r][c]) : ws[XLSX.utils.encode_cell({ r: r, c: c })];
-      var v = '';
-      if (cellObj && cellObj.t !== 'z' && cellObj.t !== 'e' && cellObj.v !== undefined && cellObj.v !== null) v = cellObj.v;
-      line.push(v);
-    }
-    out.rows.push(line);
+  var range = XLSX.utils.decode_range(ws['!ref']);
+  if (range.s.r < 0 || range.s.c < 0 || range.e.r >= 1048576 || range.e.c >= 16384) {
+    throw new Error('Worksheet range exceeds Excel limits');
   }
+  out.lastRowNo = range.e.r + 1;
+  var dense = ws['!data'];
+  var occupied = new Set(), headerRow = Infinity, header = [];
+  // Inspect allocated cells, never the rectangle claimed by !ref. Even dense sheets
+  // can have large holes. Remember row numbers, not copies of unrelated columns.
+  function visit(r, c, cell) {
+    if (r < range.s.r || r > range.e.r || c < range.s.c || c > range.e.c ||
+        !cell || cell.t === 'z' || cell.t === 'e' || clean(cell.v) === '') return;
+    occupied.add(r);
+    if (r < headerRow) { headerRow = r; header = []; }
+    if (r === headerRow) header[c - range.s.c] = cell.v;
+  }
+  if (Array.isArray(dense)) {
+    Object.keys(dense).forEach(function (r) {
+      Object.keys(dense[r] || {}).forEach(function (c) { visit(+r, +c, dense[r][c]); });
+    });
+  } else {
+    Object.keys(ws).forEach(function (addr) {
+      if (!/^[A-Z]{1,3}[1-9]\d{0,6}$/.test(addr)) return;
+      var p = XLSX.utils.decode_cell(addr);
+      visit(p.r, p.c, ws[addr]);
+    });
+  }
+  if (!occupied.size) return out;
+  out.firstRowNo = headerRow + 1;
+  var known = new Set(Object.keys(PDC.COLUMNS).map(function (k) { return headerKey(PDC.COLUMNS[k]); }));
+  var cols = [], seen = new Set();
+  header.forEach(function (h, c) {
+    var k = headerKey(h);
+    if (known.has(k) && !seen.has(k)) { seen.add(k); cols.push(c); }
+  });
+  Array.from(occupied).sort(function (a, b) { return a - b; }).forEach(function (r) {
+    var line = [];
+    if (r === headerRow) line = header;
+    else cols.forEach(function (col) {
+      var c = col + range.s.c;
+      var cell = dense ? dense[r][c] : ws[XLSX.utils.encode_cell({ r: r, c: c })];
+      if (cell && cell.t !== 'z' && cell.t !== 'e') line[col] = cell.v;
+    });
+    out.rows.push(line);
+    out.rowNumbers.push(r + 1);
+  });
   return out;
 };
 
@@ -432,28 +539,22 @@ PDC.parseWorkbook = function (wb) {
 
   var ws = wb.Sheets[sheetName];
   var date1904 = !!(wb.Workbook && wb.Workbook.WBProps && wb.Workbook.WBProps.date1904);
-  var sheet = PDC.readSheetRows(ws);
+  var sheet;
+  try { sheet = PDC.readSheetRows(ws); } catch (err) { return fail('Invalid worksheet: ' + err.message); }
   var rows = sheet.rows;
-  var firstRowNo = sheet.firstRowNo;   // Excel row number of rows[0] (the sheet may not start at row 1)
+  if (!rows.length) return fail('Worksheet "' + sheetName + '" is empty.');
 
-  // Header row = first row with any content.
-  var headerIdx = -1;
-  for (var r = 0; r < rows.length; r++) {
-    var any = false;
-    for (var c = 0; c < rows[r].length; c++) { if (clean(rows[r][c]) !== '') { any = true; break; } }
-    if (any) { headerIdx = r; break; }
-  }
-  if (headerIdx < 0) return fail('Worksheet "' + sheetName + '" is empty.');
-
-  // Trim every header first, then map recognised headers to column positions (first occurrence wins).
-  var header = rows[headerIdx].map(normalizeHeader);
-  var pos = {};
+  var header = rows[0].map(normalizeHeader);
+  var pos = {}, duplicates = [];
   Object.keys(PDC.COLUMNS).forEach(function (key) {
     var h = headerKey(PDC.COLUMNS[key]);
-    for (var c = 0; c < header.length; c++) {
-      if (headerKey(header[c]) === h) { pos[key] = c; break; }
-    }
+    header.forEach(function (value, c) {
+      if (headerKey(value) !== h) return;
+      if (pos[key] === undefined) pos[key] = c;
+      else if (PDC.REQUIRED.includes(key) && !duplicates.includes(h)) duplicates.push(h);
+    });
   });
+  if (duplicates.length) return fail('Duplicate required column(s): ' + duplicates.join(', ') + '.');
   var missing = PDC.REQUIRED.filter(function (k) { return pos[k] === undefined; })
     .map(function (k) { return PDC.COLUMNS[k]; });
   if (missing.length) {
@@ -465,17 +566,14 @@ PDC.parseWorkbook = function (wb) {
   function cell(row, key) { return pos[key] === undefined ? '' : row[pos[key]]; }
 
   var records = [];
-  var skipped = 0;
-  var totalRows = 0;
-  for (var ri = headerIdx + 1; ri < rows.length; ri++) {
+  var totalRows = sheet.lastRowNo - sheet.firstRowNo;
+  var skipped = totalRows - (rows.length - 1);
+  for (var ri = 1; ri < rows.length; ri++) {
     var row = rows[ri];
-    totalRows++;
-    // A row is empty when none of the recognised columns holds anything.
-    var empty = true;
-    for (var k in pos) {
-      if (Object.prototype.hasOwnProperty.call(pos, k) && clean(row[pos[k]]) !== '') { empty = false; break; }
+    // Notes or an optional event_name alone do not constitute an event.
+    if (!PDC.REQUIRED.some(function (key) { return clean(cell(row, key)) !== ''; })) {
+      skipped++; continue;
     }
-    if (empty) { skipped++; continue; }
 
     var rawStart = cell(row, 'startTime');
     var when = PDC.parseStartTime(rawStart, date1904);
@@ -490,21 +588,29 @@ PDC.parseWorkbook = function (wb) {
     var feedCell = identifierText(cell(row, 'feedId'), 'Feed_id');
     var feedId = feedCell.text;
     if (feedCell.issue) problems.push(feedCell.issue);
+    var provider = PDC.providerOf(feedId);
+    if (!feedId) problems.push('Missing Feed_id');
+    else if (provider === 'Unknown') problems.push('Unknown provider');
+    ['sport', 'region', 'competition', 'mappedFeedEvent', 'bcmEventName'].forEach(function (key) {
+      if (!clean(cell(row, key))) problems.push('Missing ' + PDC.COLUMNS[key]);
+    });
     records.push({
-      rowNumber: firstRowNo + ri,
+      rowNumber: sheet.rowNumbers[ri],
       id: id,
       startRaw: typeof rawStart === 'number' ? rawStart : clean(rawStart),
       date: when.ok ? when.display : clean(rawStart),
       dateIso: when.ok ? when.iso : '',
       dateOk: when.ok,
       sport: clean(cell(row, 'sport')),
-      region: clean(cell(row, 'region')),
-      competition: clean(cell(row, 'competition')),
+      originalRegion: clean(cell(row, 'region')),
+      originalCompetition: clean(cell(row, 'competition')),
+      region: applyAlias(INPUT_COUNTRY_ALIASES, cell(row, 'region')),
+      competition: applyAlias(INPUT_COMPETITION_ALIASES, cell(row, 'competition')),
       eventName: clean(cell(row, 'eventName')),
       feedId: feedId,
       mappedFeedEvent: clean(cell(row, 'mappedFeedEvent')),
       bcmEventName: clean(cell(row, 'bcmEventName')),
-      provider: PDC.providerOf(feedId),
+      provider: provider,
       status: PDC.STATUS_PENDING,
       issue: problems.join('; ')
     });
@@ -514,8 +620,35 @@ PDC.parseWorkbook = function (wb) {
     return { ok: false, errors: ['Worksheet "' + sheetName + '" has a header row but no data rows.'],
              sheetName: sheetName, records: [], skippedEmpty: skipped, totalRows: totalRows };
   }
+  flagRepeatedIds(records);
   return { ok: true, errors: [], sheetName: sheetName, records: records, skippedEmpty: skipped, totalRows: totalRows };
 };
+
+// Keep every source row. Mark every member of a repeated-ID group, including its first
+// occurrence. Comparing the verification inputs avoids treating alias spelling as a conflict.
+function flagRepeatedIds(records) {
+  var bcmIds = new Map(), feedIds = new Map();
+  function observe(groups, id, signature) {
+    if (!id) return;
+    var group = groups.get(id);
+    if (!group) groups.set(id, { first: signature, count: 1, conflict: false });
+    else { group.count++; if (signature !== group.first) group.conflict = true; }
+  }
+  records.forEach(function (r) {
+    var signature = JSON.stringify([r.id, r.feedId, r.dateIso || r.startRaw, sportKey(r.sport),
+      nameKey(r.region), nameKey(r.competition), nameKey(r.mappedFeedEvent), nameKey(r.bcmEventName)]);
+    observe(bcmIds, r.id, signature);
+    observe(feedIds, r.feedId, signature);
+  });
+  records.forEach(function (r) {
+    function warn(group, label) {
+      if (!group || group.count === 1) return;
+      r.issue += (r.issue ? '; ' : '') + (group.conflict ? 'Conflicting ' : 'Duplicate ') + label + ' (' + group.count + ' rows)';
+    }
+    warn(bcmIds.get(r.id), 'BCM ID');
+    warn(feedIds.get(r.feedId), 'Feed_id');
+  });
+}
 
 /* =====================================================================
    VERIFICATION
@@ -537,11 +670,28 @@ function nameKey(v) {
   try { s = s.normalize('NFC'); } catch (e) { /* old engine: keep as is */ }
   return s.replace(/\s+/g, ' ').toLowerCase();
 }
-// Sport key: case, spacing and punctuation ignored ("Ice Hockey", "Icehockey", "ice-hockey").
-// Same idea as App.normalizeSport in index.html.
-function sportKey(v) { return nameKey(v).replace(/[^a-z0-9]/g, ''); }
+// Only the known alternate sport spellings are interchangeable. Preserve punctuation,
+// accents and non-Latin scripts in other names so unrelated sports cannot share an index.
+function sportKey(v) {
+  var key = nameKey(v);
+  return /^(ice[ -]?hockey|basket[ -]?ball)$/.test(key) ? key.replace(/[ -]/g, '') : key;
+}
 // League Mapper "not mapped" value: blank or N/A (same rule as isNA() in index.html).
 function isNA(v) { var s = clean(v).toUpperCase(); return s === '' || s === 'N/A' || s === 'NA'; }
+// Built-in input conversions, applied to the uploaded file's values before any lookup.
+// Whole-value match, case and spacing ignored. Add further pairs here.
+var INPUT_COMPETITION_ALIASES = {
+  'euroleague - men': 'Euroleague Men',
+  'ncaa philippines': 'Philipinnes NCAA'
+};
+var INPUT_COUNTRY_ALIASES = {
+  'georgia': 'Georgien'
+};
+function applyAlias(map, v) {
+  var s = clean(v);
+  var to = Object.prototype.hasOwnProperty.call(map, nameKey(s)) ? map[nameKey(s)] : null;
+  return to === null ? s : to;
+}
 function leagueKeyOf(sport, country, competition) {
   return sportKey(sport) + '\u0001' + nameKey(country) + '\u0001' + nameKey(competition);
 }
@@ -683,7 +833,11 @@ PDC.verifyRecord = function (rec, index) {
         s.res.options.join(', ') + ')');
     }
   });
-  if (reversed) {
+  if (reversed === 1) {
+    var wrong = mapped.find(function (s) { return nameKey(s.res.bcm) === (s.side === 'home' ? bcmAwayK : bcmHomeK); });
+    critical.unshift('Team Mismatch: ' + provider + ' ' + wrong.side + ' team "' + wrong.prov +
+      '" maps to the opposite BCM side ("' + wrong.res.bcm + '")');
+  } else if (reversed === 2) {
     critical.unshift('Home/Away Reversed: provider "' + rec.mappedFeedEvent + '" resolves to "' +
       (sides[0].res.bcm || '?') + ' - ' + (sides[1].res.bcm || '?') + '", BCM event is "' + rec.bcmEventName + '"');
   }
@@ -726,23 +880,24 @@ PDC.sortRecords = function (records) {
 };
 
 /* =====================================================================
-   League Mapper loader (Supabase REST, GET only, development project only)
+   League Mapper loader (Supabase REST, GET only, configured project)
    ===================================================================== */
 PDC.sourceConfig = function () {
   var loaded = !!window.PDC_CONFIG && typeof window.PDC_CONFIG === 'object';
   var c = loaded ? window.PDC_CONFIG : {};
-  return { url: String(c.supabaseUrl || PDC.DEV_SUPABASE_URL).replace(/\/+$/, ''), key: String(c.publishableKey || ''), loaded: loaded };
+  return { url: String(c.supabaseUrl || '').trim().replace(/\/+$/, ''), key: String(c.publishableKey || ''), loaded: loaded };
 };
 
 // Returns '' when the configuration is acceptable, otherwise the reason it is refused.
 PDC.checkSourceConfig = function (cfg) {
   var host;
-  if (cfg.loaded === false) return 'No Supabase configuration was loaded: pdc-config.js is missing or failed to load (pdc-config.local.js is only read on localhost or file://), so no development publishable key is available.';
+  if (cfg.loaded === false) return 'No Supabase configuration was loaded. Check that pdc-config.js (hosted) or pdc-config.local.js (local) supplies the project URL and publishable key.';
+  if (!cfg.url) return 'No Supabase URL is configured. Set supabaseUrl in pdc-config.js (hosted) or pdc-config.local.js (local).';
   try { host = new URL(cfg.url).host.toLowerCase(); } catch (e) { return 'The Supabase URL is not valid.'; }
   if (!/^https:\/\//i.test(cfg.url)) return 'The Supabase URL must use https.';
-  if (PDC.BLOCKED_HOSTS.indexOf(host) !== -1) return 'The production League Mapper project is not allowed in this build. Use the development project.';
-  if (!cfg.key) return 'No development publishable key is configured. Set publishableKey in pdc-config.js (hosted) or pdc-config.local.js (local development).';
-  if (cfg.key === PDC.CONFIG_KEY_PLACEHOLDER) return 'pdc-config.js still contains the placeholder instead of the development publishable key. Replace it with the dev project\'s sb_publishable_ key (hosted) or use pdc-config.local.js (local development).';
+  if (PDC.BLOCKED_HOSTS.indexOf(host) !== -1) return 'The configured Supabase host is blocked.';
+  if (!cfg.key) return 'No publishable key is configured. Set publishableKey in pdc-config.js (hosted) or pdc-config.local.js (local).';
+  if (cfg.key === PDC.CONFIG_KEY_PLACEHOLDER) return 'The configured publishable key is a placeholder. Set publishableKey to the matching project key in pdc-config.js (hosted) or pdc-config.local.js (local).';
   if (/^sb_secret_/i.test(cfg.key) || /service_role/i.test(cfg.key)) return 'A secret / service-role key was supplied. Only a publishable key is allowed in the browser.';
   if (/^eyJ/.test(cfg.key)) {
     try {
@@ -755,14 +910,34 @@ PDC.checkSourceConfig = function (cfg) {
   return '';
 };
 
+// Supabase's own reason for an error (message, code, hint), shortened. Error bodies carry no
+// row data; any key or token that might appear is masked before it is shown.
+function supabaseReason(body) {
+  var t = String(body || '').trim();
+  if (!t) return '';
+  try {
+    var j = JSON.parse(t);
+    var parts = [j.message || j.msg || j.error_description || j.error, j.code ? 'code ' + j.code : '', j.hint].filter(Boolean);
+    if (parts.length) t = parts.join('; ');
+  } catch (e) { /* not JSON: use the text as it is */ }
+  return t.replace(/sb_(publishable|secret)_[A-Za-z0-9_\-]+/g, 'sb_$1_[redacted]')
+          .replace(/eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+/g, '[token]')
+          .replace(/\s+/g, ' ').slice(0, 200);
+}
+
 function describeHttp(table, status, body) {
+  var why = supabaseReason(body);
+  var tail = why ? '\nSupabase says: ' + why : '';
+  if (/invalid api key|no api key|api key.*(invalid|missing)/i.test(why)) {
+    return 'Supabase rejected the publishable key for "' + table + '" (HTTP ' + status + '). Check publishableKey in pdc-config.js / pdc-config.local.js against Project Settings > API Keys.' + tail;
+  }
   if (status === 401 || status === 403 || /42501|permission denied/i.test(body)) {
-    return 'Supabase refused read access to "' + table + '" (HTTP ' + status + '). Row Level Security does not allow this key to read it.';
+    return 'Supabase refused read access to "' + table + '" (HTTP ' + status + '). Row Level Security or the table privileges do not allow this key to read it.' + tail;
   }
   if (status === 404 || /PGRST205|42P01|does not exist|Could not find the table/i.test(body)) {
-    return 'Table "' + table + '" does not exist in the development project.';
+    return 'Table "' + table + '" does not exist in the configured project.' + tail;
   }
-  return 'Supabase returned HTTP ' + status + ' for "' + table + '".';
+  return 'Supabase returned HTTP ' + status + ' for "' + table + '".' + tail;
 }
 
 // Read every row of one table (paged). Only the columns verification needs are requested.
@@ -770,7 +945,13 @@ function describeHttp(table, status, body) {
 // Sign-in required (PDC.AUTH_REQUIRED): Authorization carries the signed-in user's ACCESS
 //   TOKEN; with no user token nothing is requested; a 401 triggers one refresh and one retry.
 // Sign-in bypassed: no Authorization header, so the request runs as the anonymous role.
+// Uploads, checks, resets and auth changes supersede all earlier async work.
+var lifecycleVersion = 0;
+function requireCurrent(version) {
+  if (version !== lifecycleVersion) throw new Error('Operation superseded.');
+}
 PDC.fetchTable = function (cfg, table, columns) {
+  var version = lifecycleVersion, auth = PDC.auth;
   var doFetch = PDC.fetchImpl || (window.fetch ? window.fetch.bind(window) : null);
   if (!doFetch) return Promise.reject(new Error('This browser cannot make network requests.'));
   var signedIn = !!PDC.AUTH_REQUIRED;
@@ -785,34 +966,45 @@ PDC.fetchTable = function (cfg, table, columns) {
       headers.Authorization = 'Bearer ' + token;
     }
     var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, PDC.FETCH_TIMEOUT_MS);
-    return doFetch(url, {
-      method: 'GET',
-      headers: headers,
-      signal: ctl ? ctl.signal : undefined
+    requireCurrent(version);
+    var timer, expired = false;
+    var deadline = new Promise(function (_, reject) {
+      timer = setTimeout(function () {
+        expired = true;
+        reject(new Error('Mapping request timed out.'));
+        if (ctl) ctl.abort();
+      }, PDC.FETCH_TIMEOUT_MS);
+    });
+    var unauthorized = {};
+    var request = Promise.resolve().then(function () {
+      requireCurrent(version);
+      return doFetch(url, { method: 'GET', headers: headers, signal: ctl ? ctl.signal : undefined });
     }).then(function (res) {
-      clearTimeout(timer);
-      if (!signedIn) return res;                          // errors are reported by describeHttp below
-      if (res.status === 401 && !retried) {
-        return PDC.auth.handleUnauthorized().then(function (fresh) {
-          if (!fresh) throw new Error('Your session has expired. Please sign in again.');
-          return call(url, fresh, true);
-        });
-      }
-      if (res.status === 401) throw new Error('Your session has expired. Please sign in again.');
-      return res;
+      requireCurrent(version);
+      if (expired) throw new Error('Mapping request timed out.');
+      if (signedIn && res.status === 401) return unauthorized;
+      if (!res.ok) return res.text().then(function (b) { throw new Error(describeHttp(table, res.status, b || '')); });
+      return res.json();
     }, function (err) {
-      clearTimeout(timer);
-      throw new Error('Could not reach the development Supabase project (' + (err && err.name === 'AbortError' ? 'timed out' : (err && err.message) || 'network error') + ').');
+      throw new Error('Could not reach the configured Supabase project (' + ((err && err.message) || 'network error') + ').');
+    });
+    return Promise.race([request, deadline]).finally(function () { clearTimeout(timer); }).then(function (data) {
+      requireCurrent(version);
+      if (data !== unauthorized) return data;
+      if (retried) throw new Error('Your session has expired. Please sign in again.');
+      return auth.handleUnauthorized().then(function (fresh) {
+        requireCurrent(version);
+        if (!fresh) throw new Error('Your session has expired. Please sign in again.');
+        return call(url, fresh, true);
+      });
     });
   }
   function page(offset) {
     var url = cfg.url + '/rest/v1/' + table + '?select=' + columns.join(',') + '&order=id.asc&limit=' + PDC.PAGE_SIZE + '&offset=' + offset;
-    var token = signedIn ? PDC.auth.getAccessToken() : Promise.resolve(null);
-    return token.then(function (t) { return call(url, t, false); }).then(function (res) {
-      if (!res.ok) return res.text().then(function (b) { throw new Error(describeHttp(table, res.status, b || '')); });
-      return res.json();
-    }).then(function (data) {
+    requireCurrent(version);
+    var token = signedIn ? auth.getAccessToken() : Promise.resolve(null);
+    return token.then(function (t) { return call(url, t, false); }).then(function (data) {
+      requireCurrent(version);
       if (!Array.isArray(data)) throw new Error('Supabase sent an unexpected response for "' + table + '".');
       rows = rows.concat(data);
       return data.length < PDC.PAGE_SIZE ? rows : page(offset + PDC.PAGE_SIZE);
@@ -822,6 +1014,7 @@ PDC.fetchTable = function (cfg, table, columns) {
 };
 
 PDC.loadMappings = function () {
+  var version = lifecycleVersion;
   var cfg = PDC.sourceConfig();
   var refusal = PDC.checkSourceConfig(cfg);
   if (refusal) return Promise.reject(new Error(refusal));
@@ -835,6 +1028,7 @@ PDC.loadMappings = function () {
         (PDC.AUTH_REQUIRED ? 'Your account may not be active.'
                            : 'Row Level Security may not allow anonymous reads of these tables.'));
     }
+    requireCurrent(version);
     return PDC.setMappings(r[0], r[1], cfg.url);
   });
 };
@@ -852,6 +1046,8 @@ PDC.setMessage = function (kind, text) {
 
 // Accepts a SheetJS workbook (used by loadFile and by tests). Updates state and the page.
 PDC.acceptWorkbook = function (wb, fileName) {
+  ++lifecycleVersion;
+  PDC.checking = false;
   var res = PDC.parseWorkbook(wb);
   PDC.fileName = fileName || '';
   PDC.checked = false;   // a new file is unchecked until Check Events runs again
@@ -871,21 +1067,30 @@ PDC.acceptWorkbook = function (wb, fileName) {
 };
 
 PDC.loadFile = function (file) {
+  if (!file) return Promise.resolve(null);
+  PDC.reset(); // The previous report must not remain checkable while this file is read.
+  var version = lifecycleVersion;
   return new Promise(function (resolve) {
+    function stale() {
+      if (version === lifecycleVersion) return false;
+      resolve({ ok: false, error: 'Operation superseded.' });
+      return true;
+    }
     function rejectWith(msg) {
+      if (stale()) return;
       PDC.fileName = file ? file.name : '';
       PDC.records = []; PDC.skippedEmpty = 0; PDC.loaded = false;
       PDC.setMessage('error', 'This file was not accepted.\n' + msg);
       PDC.render();
       resolve({ ok: false, errors: [msg], records: [] });
     }
-    if (!file) { resolve(null); return; }
     if (!/\.(xlsx|xls)$/i.test(file.name)) { rejectWith('Please choose an Excel file (.xlsx or .xls).'); return; }
     if (file.size > PDC.MAX_FILE_BYTES) { rejectWith('The file is larger than ' + Math.round(PDC.MAX_FILE_BYTES / 1048576) + ' MB.'); return; }
     if (typeof XLSX === 'undefined') { rejectWith('The Excel library (vendor/xlsx-0.20.3.full.min.js) did not load.'); return; }
     var reader = new FileReader();
     reader.onerror = function () { rejectWith('The file could not be read.'); };
     reader.onload = function (e) {
+      if (stale()) return;
       var wb;
       try {
         wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array', cellDates: false, raw: true });
@@ -902,6 +1107,112 @@ PDC.loadFile = function (file) {
 /* =====================================================================
    Rendering
    ===================================================================== */
+var resultPage = 1, displayedDataset, expanded = new Set(), lastShown = [];
+function detailHtml(r) {
+  function row(k, v) { return v ? '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>' : ''; }
+  var problems = (r.resultIssue ? r.resultIssue.split('; ') : []).concat(r.issue ? r.issue.split('; ').map(function (x) { return 'Input: ' + x; }) : []);
+  var warn = warningText(r); if (warn) problems.push(warn);
+  var list = problems.length ? '<dt>Findings</dt><dd><ul>' + problems.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></dd>' : '';
+  var teams = (r.unmappedTeams || []).map(function (u) { return u.providerTeam + ' (' + u.side + ', ' + u.provider + ')'; }).join('; ');
+  return '<dl>' + row('BCM ID', r.id) + row('Feed ID', r.feedId) + row('Sport', r.sport) + row('Event name', r.eventName) +
+    row('Provider event', r.mappedFeedEvent) + row('BCM event', r.bcmEventName) +
+    row('Country (file)', r.originalRegion == null ? r.region : r.originalRegion) + row('Country (lookup)', r.region) +
+    row('Competition (file)', r.originalCompetition == null ? r.competition : r.originalCompetition) + row('Competition (lookup)', r.competition) +
+    row('Unmapped teams', teams) + list + '</dl>';
+}
+function toggleRow(k) {
+  var r = lastShown[k]; if (!r) return;
+  if (expanded.has(r)) expanded.delete(r); else expanded.add(r);
+  PDC.render();
+  var tr = control('tbody').querySelector('tr[data-k="' + k + '"]'); if (tr) tr.focus();
+}
+function control(name) { return document.getElementById('pdc-' + name); }
+function resultProvider(r) { return r.provider || PDC.providerOf(r.feedId); }
+function aliasLabel(original, parsed) {
+  return original != null && original !== parsed ? original + ' → ' + parsed : parsed;
+}
+function warningText(r) {
+  var warnings = r.qualityWarnings;
+  return Array.isArray(warnings) ? warnings.join('; ') : warnings || '';
+}
+function issueText(r) {
+  return [r.resultIssue, r.issue && 'Input: ' + r.issue, warningText(r)].filter(Boolean).join('; ');
+}
+var csvHeaders = ['Source row','Start date','BCM ID','Feed ID','Sport','Original country','Country','Original competition','Competition','Event','Provider event','BCM event','Provider','Result','Issue','Unmapped teams'];
+function exportFields(r) {
+  return [r.rowNumber, r.date, r.id, r.feedId, r.sport, r.originalRegion == null ? r.region : r.originalRegion, r.region,
+    r.originalCompetition == null ? r.competition : r.originalCompetition, r.competition, r.eventName, r.mappedFeedEvent, r.bcmEventName,
+    resultProvider(r), r.status, issueText(r), (r.unmappedTeams || []).map(function (u) {return u.provider + ': ' + u.providerTeam + ' (' + u.side + ')';}).join('; ')];
+}
+function filteredRecords() {
+  var q = control('search').value.trim().toLowerCase(), severity = control('severity').value, provider = control('provider').value;
+  var rows = PDC.records.filter(function (r) {
+    return (!severity || r.status === severity) && (!provider || (resultProvider(r) || 'Unknown') === provider) &&
+      (!q || exportFields(r).some(function (v) { return v != null && String(v).toLowerCase().includes(q); }));
+  });
+  var sort = control('sort').value;
+  if (sort === 'severity') return PDC.checked ? PDC.sortRecords(rows) : rows;
+  if (sort === 'row') return rows.sort(function (a,b) { return a.rowNumber - b.rowNumber; });
+  function key(r) { return sort === 'date' ? r.dateIso || '\uffff' : sort === 'provider' ? resultProvider(r) : r[sort] || ''; }
+  return rows.sort(function (a,b) { return key(a).localeCompare(key(b)) || a.rowNumber - b.rowNumber; });
+}
+function csvLine(values) {
+  return values.map(function (v) {
+    var s = String(v == null ? '' : v);
+    if (/^[\s\u0000-\u001f]*[=+@\-＝＋＠－]|^[\t\r\n]/.test(s)) s = "'" + s;
+    return '"' + s.replace(/"/g, '""') + '"';
+  }).join(',');
+}
+PDC.resultsCsv = function (filtered) {
+  return [csvLine(csvHeaders)].concat((filtered ? filteredRecords() : PDC.records).map(function (r) { return csvLine(exportFields(r)); })).join('\r\n');
+};
+function downloadCsv(filtered) {
+  var url = URL.createObjectURL(new Blob(['\ufeff', PDC.resultsCsv(filtered)], {type:'text/csv;charset=utf-8'}));
+  var link = document.createElement('a');
+  link.href = url; link.download = filtered ? 'pdc-filtered.csv' : 'pdc-all.csv';
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+}
+function bindResults() {
+  function resetPage() { resultPage = 1; PDC.render(); }
+  control('search').oninput = resetPage;
+  ['severity','provider','sort','size'].forEach(function (k) { control(k).onchange = resetPage; });
+  control('prev').onclick = function () { resultPage--; PDC.render(); };
+  control('next').onclick = function () { resultPage++; PDC.render(); };
+  control('export-all').onclick = function () { downloadCsv(false); };
+  control('export-filtered').onclick = function () { downloadCsv(true); };
+  control('refresh').onclick = function () { PDC.refreshMappings(); };
+  control('reset').onclick = function () {
+    control('search').value = ''; control('severity').value = ''; control('provider').value = '';
+    resetPage(); control('search').focus();
+  };
+  control('chips').addEventListener('click', function (e) {
+    var chip = e.target.closest('button[data-sev]'); if (!chip) return;
+    var sev = chip.getAttribute('data-sev');
+    control('severity').value = control('severity').value === sev ? '' : sev;
+    resetPage();
+    var again = control('chips').querySelector('button[data-sev="' + sev + '"]'); if (again) again.focus();
+  });
+  control('tbody').addEventListener('click', function (e) {
+    if (e.target.closest('a,button,input,select,textarea,.detail')) return;
+    var sel = window.getSelection && window.getSelection().toString(); if (sel) return;
+    var tr = e.target.closest('tr[data-k]'); if (tr) toggleRow(Number(tr.getAttribute('data-k')));
+  });
+  control('tbody').addEventListener('keydown', function (e) {
+    if (e.target.tagName !== 'TR' || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault(); toggleRow(Number(e.target.getAttribute('data-k')));
+  });
+  function sortBy(th) {
+    var key = th.getAttribute('data-sort'); if (!key) return;
+    control('sort').value = key; resetPage();
+  }
+  var thead = control('table').querySelector('thead');
+  thead.addEventListener('click', function (e) { var th = e.target.closest('th[data-sort]'); if (th) sortBy(th); });
+  thead.addEventListener('keydown', function (e) {
+    var th = e.target.closest('th[data-sort]');
+    if (th && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); sortBy(th); }
+  });
+}
 PDC.render = function () {
   var nameEl = document.getElementById('pdc-filename');
   var countEl = document.getElementById('pdc-count');
@@ -909,6 +1220,14 @@ PDC.render = function () {
   var tbody = document.getElementById('pdc-tbody');
   var summary = document.getElementById('pdc-summary');
   if (!tbody) return;
+  if (!PDC.checked) PDC.uploadExpanded = false;
+  var uploadPanel = document.getElementById('pdc-upload');
+  if (uploadPanel) uploadPanel.classList.toggle('compact', !!PDC.checked && !PDC.uploadExpanded);
+  var changeBtn = document.getElementById('pdc-change');
+  if (changeBtn && !changeBtn.onclick) changeBtn.onclick = function () {
+    PDC.uploadExpanded = true; PDC.render();
+    var input = document.getElementById('pdc-file'); if (input) input.focus();
+  };
 
   nameEl.textContent = PDC.fileName || 'none selected';
   nameEl.className = PDC.fileName ? '' : 'muted';
@@ -917,12 +1236,18 @@ PDC.render = function () {
 
   checkBtn.disabled = !PDC.loaded || PDC.checking;
   checkBtn.textContent = PDC.checking ? 'Checking\u2026' : 'Check Events';
+  checkBtn.classList.toggle('busy', !!PDC.checking);
+  checkBtn.setAttribute('aria-busy', PDC.checking ? 'true' : 'false');
 
-  // After a check, rows are shown Critical, High, Needs Review, Correct (sorting never drops a record).
-  var recs = PDC.checked ? PDC.sortRecords(PDC.records) : PDC.records;
-  var withIssues = recs.filter(function (r) { return r.issue; }).length;
-  var truncated = recs.length > PDC.MAX_RENDER_ROWS;
-  var notice = document.getElementById('pdc-truncated');
+  if (displayedDataset !== PDC.records) {
+    if (!displayedDataset) bindResults();
+    displayedDataset = PDC.records;
+    resultPage = 1; expanded.clear();
+    ['search','severity','provider'].forEach(function (k) { control(k).value = ''; });
+    control('sort').value = 'severity';
+  }
+  var recs = PDC.records;
+  var withIssues = recs.filter(function (r) { return r.issue || warningText(r); }).length;
   function n(s) { return recs.filter(function (r) { return r.status === s; }).length; }
   var head = PDC.checked
     ? '<span>Total checked: <b>' + recs.length + '</b></span>' +
@@ -931,47 +1256,57 @@ PDC.render = function () {
       '<span>High: <b>' + n('High') + '</b></span>' +
       '<span>Needs Review: <b>' + n('Needs Review') + '</b></span>'
     : '<span>Total records: <b>' + recs.length + '</b></span>' +
-      '<span>Pending: <b>' + n(PDC.STATUS_PENDING) + '</b></span>' +
-      (withIssues ? '<span>With input issues: <b>' + withIssues + '</b></span>' : '');
-  summary.innerHTML = head +
-    (PDC.loaded && PDC.skippedEmpty ? '<span>Empty rows skipped: <b>' + PDC.skippedEmpty + '</b></span>' : '') +
-    (truncated ? '<span>Displayed: <b>' + PDC.MAX_RENDER_ROWS + '</b> of <b>' + recs.length + '</b></span>' : '');
-  if (notice) {
-    if (truncated) {
-      notice.textContent = 'Display limited to the first ' + PDC.MAX_RENDER_ROWS + ' of ' + recs.length +
-        ' records. All ' + recs.length + ' records are loaded and will be processed by Check Events.';
-      notice.className = 'msg show info';
-    } else { notice.textContent = ''; notice.className = 'msg'; }
+      '<span>Pending: <b>' + n(PDC.STATUS_PENDING) + '</b></span>';
+  summary.innerHTML = head + '<span>Rows with quality warnings: <b>' + withIssues + '</b></span>' +
+    (PDC.loaded && PDC.skippedEmpty ? '<span>Empty rows skipped: <b>' + esc(PDC.skippedEmpty) + '</b></span>' : '');
+  var chipHtml = '';
+  if (PDC.checked) {
+    var activeSev = control('severity').value;
+    chipHtml = ['Critical', 'High', 'Needs Review', 'Correct'].map(function (s) {
+      return '<button type="button" class="chip res-' + s.toLowerCase().replace(/\s+/g, '-') + '" data-sev="' + s + '" aria-pressed="' + (activeSev === s) + '">' +
+        esc(s) + ' <b>' + n(s) + '</b></button>';
+    }).join('');
   }
-
-  if (!recs.length) {
-    tbody.innerHTML = '<tr><td class="empty" colspan="8">No records. Upload a BCM Clone Report to begin.</td></tr>';
+  control('chips').innerHTML = chipHtml;
+  control('reset').disabled = !(control('search').value.trim() || control('severity').value || control('provider').value);
+  Array.prototype.forEach.call(control('table').querySelectorAll('th[data-sort]'), function (th) {
+    if (th.getAttribute('data-sort') === control('sort').value) th.setAttribute('aria-sort', 'ascending'); else th.removeAttribute('aria-sort');
+  });
+  var matches = filteredRecords(), size = Number(control('size').value), pages = Math.ceil(matches.length / size);
+  resultPage = Math.max(1, Math.min(pages, resultPage));
+  var start = (resultPage - 1) * size, shown = matches.slice(start, start + size);
+  control('page').textContent = matches.length ? 'Page ' + resultPage + ' of ' + pages + '. Showing ' + (start + 1) + '–' + (start + shown.length) + ' of ' + matches.length + ' matching records.' : '0 matching records.';
+  control('prev').disabled = resultPage <= 1;
+  control('next').disabled = resultPage >= pages;
+  control('export-all').disabled = !recs.length;
+  control('export-filtered').disabled = !matches.length;
+  control('cache').textContent = 'Mappings loaded: ' + ((PDC.mappings && PDC.mappings.loadedAt) || 'not cached');
+  control('refresh').disabled = typeof PDC.refreshMappings !== 'function' || !PDC.loaded || PDC.checking || (PDC.AUTH_REQUIRED && !PDC.isActiveUser());
+  if (!shown.length) {
+    tbody.innerHTML = '<tr><td class="empty" colspan="10">' + (recs.length ? 'No matching records. Change the search or filters.' : 'No records. Upload a BCM Clone Report to begin.') + '</td></tr>';
     return;
   }
-  // Display only: verification never reads from this slice.
-  var shown = truncated ? recs.slice(0, PDC.MAX_RENDER_ROWS) : recs;
   var dash = '<span class="dash">\u2014</span>';
-  var html = shown.map(function (r) {
-    var issue = [r.resultIssue, r.issue ? 'Input: ' + r.issue : ''].filter(Boolean).join('; ');
+  lastShown = shown;
+  var html = shown.map(function (r, k) {
+    var issue = issueText(r);
     var unmapped = (r.unmappedTeams || []).map(function (u) {
       return '<div class="unmapped">Unmapped ' + esc(u.provider) + ' team: <b>' + esc(u.providerTeam) + '</b> (' + esc(u.side) + ')</div>';
     }).join('');
     var cls = 'res-' + String(r.status).toLowerCase().replace(/\s+/g, '-');
-    return '<tr class="' + cls + '">' +
+    var open = expanded.has(r);
+    return '<tr class="' + cls + '" data-k="' + k + '" tabindex="0" aria-expanded="' + open + '" title="Click to ' + (open ? 'hide' : 'show') + ' details">' +
       '<td class="nowrap">' + (r.id ? esc(r.id) : dash) + '</td>' +
-      '<td>' + (r.competition ? esc(r.competition) : dash) + '</td>' +
-      '<td>' + (r.region ? esc(r.region) : dash) + '</td>' +
+      '<td>' + (esc(aliasLabel(r.originalCompetition, r.competition)) || dash) + '</td>' +
+      '<td>' + (esc(aliasLabel(r.originalRegion, r.region)) || dash) + '</td>' +
       '<td>' + (r.mappedFeedEvent ? esc(r.mappedFeedEvent) : dash) + '</td>' +
       '<td>' + (r.bcmEventName ? esc(r.bcmEventName) : dash) + '</td>' +
-      '<td class="nowrap">' + (r.provider ? esc(r.provider) : dash) + '</td>' +
+      '<td class="nowrap">' + (esc(resultProvider(r)) || dash) + '</td>' +
       '<td class="nowrap"><span class="badge ' + cls + '">' + esc(r.status) + '</span></td>' +
-      '<td class="issue">' + esc(issue) + unmapped + '</td>' +
-      '</tr>';
+      '<td class="issue"><div class="clamp">' + esc(issue) + unmapped + '</div></td>' +
+      '<td>' + (esc(r.rowNumber) || dash) + '</td><td class="nowrap">' + (esc(r.date) || dash) + '</td></tr>' +
+      (open ? '<tr class="detail"><td colspan="10">' + detailHtml(r) + '</td></tr>' : '');
   });
-  if (recs.length > shown.length) {
-    html.push('<tr class="pdc-truncated-row"><td class="empty" colspan="8">Display limited: showing the first ' + shown.length + ' of ' +
-      recs.length + ' records. The remaining ' + (recs.length - shown.length) + ' are loaded and included in Check Events.</td></tr>');
-  }
   tbody.innerHTML = html.join('');
 };
 
@@ -980,29 +1315,53 @@ PDC.render = function () {
    Nothing is written anywhere; mappings are never created or changed here.
    Returns a Promise resolving to { ok, counts?, error? }.
    ===================================================================== */
+// Called by the UI. Never silently fall back to old mappings after a failed refresh.
+PDC.refreshMappings = function () {
+  if (PDC.checking) return Promise.resolve({ ok: false, error: 'already checking' });
+  PDC.mappings = null;
+  return PDC.checkEvents();
+};
+function markPending() {
+  PDC.checked = false;
+  PDC.records.forEach(function (r) {
+    r.status = PDC.STATUS_PENDING;
+    delete r.resultIssue; delete r.unmappedTeams; delete r.provider;
+  });
+}
 PDC.checkEvents = function () {
   if (!PDC.loaded || !PDC.records.length) {
     PDC.setMessage('error', 'Upload a BCM Clone Report first.');
     return Promise.resolve({ ok: false, error: 'no records' });
   }
   if (PDC.checking) return Promise.resolve({ ok: false, error: 'already checking' });
+  var version = ++lifecycleVersion;
+  markPending();
   if (PDC.AUTH_REQUIRED && !PDC.isActiveUser()) {
+    PDC.clearSessionData();
     PDC.setMessage('error', 'Sign in with an active account to check events.');
     return Promise.resolve({ ok: false, error: 'not signed in as an active user' });
   }
   PDC.checking = true;
   PDC.setMessage('info', PDC.mappings ? 'Checking events\u2026' : 'Loading League Mapper mappings\u2026');
   PDC.render();
-  function mappingsReady() { return PDC.mappings ? PDC.mappings : PDC.loadMappings(); }
+  function mappingsReady() {
+    requireCurrent(version);
+    return PDC.mappings || PDC.loadMappings();
+  }
   // With sign-in required, re-check the profile on the server before every check, so an
   // account disabled after sign-in cannot keep verifying with cached access.
   var ready = PDC.AUTH_REQUIRED
-    ? Promise.resolve(PDC.auth.refreshProfile()).then(function (gate) {
-        if (gate !== 'active') throw new Error('Your account is not active (' + gate + ').');
+    ? Promise.resolve().then(function () { requireCurrent(version); return PDC.auth.refreshProfile(); }).then(function (gate) {
+        requireCurrent(version);
+        if (gate !== 'active') {
+          PDC.clearSessionData();
+          throw new Error('Your account is not active (' + gate + ').');
+        }
         return mappingsReady();
       })
     : Promise.resolve().then(mappingsReady);
   return ready.then(function (m) {
+    requireCurrent(version);
     var counts = PDC.verifyAll(PDC.records, m.index);   // the full list, not the displayed rows
     PDC.checked = true;
     PDC.checking = false;
@@ -1012,10 +1371,11 @@ PDC.checkEvents = function () {
       counts['Needs Review'] + ' Needs Review.');
     PDC.render();
     return { ok: true, counts: counts };
-  }, function (err) {
-    PDC.checking = false;
+  }).catch(function (err) {
     var msg = (err && err.message) || String(err);
-    // Blocked: records stay Pending; nothing is guessed.
+    if (version !== lifecycleVersion) return { ok: false, error: msg };
+    PDC.checking = false;
+    markPending();
     PDC.setMessage('error', 'Events were not checked. ' + msg + '\nAll records remain Pending.');
     PDC.render();
     return { ok: false, error: msg };
@@ -1058,11 +1418,15 @@ PDC.renderAuth = function (s) {
 // Bind an auth instance to the page (also used by tests with a stub).
 PDC.attachAuth = function (auth) {
   if (PDC._authUnsub) { try { PDC._authUnsub(); } catch (e) { /* ignore */ } }
+  if (PDC.auth !== auth) PDC.clearSessionData();
   PDC.auth = auth;
-  var lastGate = auth && auth.getState ? auth.getState().gate : null;
+  var last = auth && auth.getState ? auth.getState() : {};
+  function identity(s) { return s.userId || s.email || null; }
+  var lastId = identity(last), lastGate = last.gate;
   PDC._authUnsub = auth && auth.onChange ? auth.onChange(function (s) {
-    // No mapping data, file or results survive sign-out or loss of access.
-    if (lastGate === 'active' && ['signedOut', 'pending', 'disabled', 'noProfile'].indexOf(s.gate) !== -1) PDC.clearSessionData();
+    if (auth !== PDC.auth) return;
+    if (identity(s) !== lastId || (s.gate !== lastGate && s.gate !== 'active')) PDC.clearSessionData();
+    lastId = identity(s);
     lastGate = s.gate;
     PDC.renderAuth(s);
     PDC.render();
@@ -1078,6 +1442,7 @@ PDC.clearSessionData = function () {
 };
 
 PDC.reset = function () {
+  ++lifecycleVersion;
   PDC.checked = false; PDC.checking = false;
   PDC.records = []; PDC.fileName = ''; PDC.skippedEmpty = 0; PDC.loaded = false;
   PDC.setMessage('', '');
@@ -1096,6 +1461,24 @@ PDC.init = function () {
     if (f) PDC.loadFile(f);
   });
   document.getElementById('pdc-check').addEventListener('click', PDC.checkEvents);
+  // Drag and drop an Excel file onto the upload panel (same path as the file picker).
+  var drop = document.getElementById('pdc-upload'), depth = 0;
+  function hasFile(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') !== -1; }
+  drop.addEventListener('dragenter', function (e) { if (hasFile(e)) { depth++; drop.classList.add('dragging'); } });
+  drop.addEventListener('dragover', function (e) { if (hasFile(e)) e.preventDefault(); });
+  drop.addEventListener('dragleave', function () { depth = Math.max(0, depth - 1); if (!depth) drop.classList.remove('dragging'); });
+  drop.addEventListener('drop', function (e) {
+    if (!hasFile(e)) return;
+    e.preventDefault(); depth = 0; drop.classList.remove('dragging');
+    var f = e.dataTransfer.files && e.dataTransfer.files[0]; if (f) PDC.loadFile(f);
+  });
+  // "/" jumps to the results search box.
+  document.addEventListener('keydown', function (e) {
+    var t = e.target, tag = t && t.tagName;
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    var s = document.getElementById('pdc-search');
+    if (s && !document.getElementById('pdc-main').hidden) { e.preventDefault(); s.focus(); }
+  });
 
   // ---- sign-in, set-password, sign-out, retry ----
   function busy(form, on) { Array.prototype.forEach.call(form.querySelectorAll('button,input'), function (el) { el.disabled = on; }); }
@@ -1142,7 +1525,7 @@ PDC.init = function () {
     return;
   }
 
-  // ---- start authentication (development project only; same checks as the data loader) ----
+  // ---- start authentication (same configuration checks as the data loader) ----
   PDC.authConfigProblem = typeof window.PDC_AUTH === 'undefined' ? 'The sign-in helper (pdc_auth.js) did not load.' : PDC.checkSourceConfig(cfg);
   if (PDC.authConfigProblem) { PDC.renderAuth({ gate: 'notConfigured', message: '' }); return; }
   PDC.attachAuth(window.PDC_AUTH.create({ url: cfg.url, key: cfg.key }));

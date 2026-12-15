@@ -23,13 +23,15 @@ table{border-collapse:collapse;width:100%;}td,th{border:1px solid #ccc;padding:4
 <pre id="results-json"></pre>
 <div id="frames" style="position:absolute;left:-10000px;top:0;"></div>
 
+<script src="pdc-input-regressions.js"></script>
+<script src="pdc-lifecycle-regressions.js"></script>
 <script>
 'use strict';
 const MODULE_FILE = 'priority-datafeed-check.html';
 const MAPPER_FILE = 'index.html';
 const TEST_TIMEOUT_MS = 30000;
 const HEADERS = ['Id','start_time','sport_name','region_name','competition_name','event_name','Feed_id','MappedFeedEvent','BCMEventName'];
-const EXPECTED_COLUMNS = ['BCM ID','Competition','Country','Provider Event','BCM Event','Provider','Result','Issue'];
+const EXPECTED_COLUMNS = ['BCM ID','Competition','Country','Provider Event','BCM Event','Provider','Result','Issue','Source row','Start date'];
 // Result-table cell positions
 const C = { id: 0, comp: 1, country: 2, provEvent: 3, bcmEvent: 4, provider: 5, result: 6, issue: 7 };
 
@@ -74,10 +76,19 @@ async function openModule() {
   win.addEventListener('error', e => errs.push(String(e.message)));
   await waitFor(() => win.PDC && win.XLSX, 5000, 'window.PDC and window.XLSX in the module');
   const m = { frame, win, doc: win.document, PDC: win.PDC, XLSX: win.XLSX, errors: () => errs.slice() };
-  // Most tests exercise verification as a signed-in ACTIVE user. Auth itself is tested
-  // further down with the real PDC_AUTH and a fake network.
-  m.initialAuthGate = win.PDC.auth ? win.PDC.auth.getState().gate : 'notConfigured';
-  m.initialAuthMessage = win.document.getElementById('pdc-auth-message').textContent;
+  // State of the page exactly as it opened (sign-in bypassed by default).
+  m.initial = {
+    authRequired: win.PDC.AUTH_REQUIRED,
+    auth: win.PDC.auth,
+    mainHidden: win.document.getElementById('pdc-main').hidden,
+    signInHidden: win.document.getElementById('pdc-signin').hidden,
+    setPwHidden: win.document.getElementById('pdc-setpw').hidden,
+    userbarHidden: win.document.getElementById('pdc-userbar').hidden
+  };
+  // Most tests exercise the signed-in mode, which is kept in the code (switch on) and
+  // driven by a stub. The bypassed mode is tested in the "no sign-in" group.
+  // Auth itself is tested further down with the real PDC_AUTH and a fake network.
+  win.PDC.AUTH_REQUIRED = true;
   win.PDC.attachAuth(stubAuth('active'));
   return m;
 }
@@ -133,7 +144,7 @@ test('shell', 'module loads with window.PDC, local SheetJS and no script errors'
 test('shell', 'header text is "Priority Datafeed Check"', async () => {
   eq(M.doc.querySelector('h1').textContent.trim(), 'Priority Datafeed Check', 'h1');
 });
-test('shell', 'results table has the eight required columns in order', async () => {
+test('shell', 'results table has the ten result columns in order', async () => {
   const th = Array.from(M.doc.querySelectorAll('#pdc-table thead th')).map(t => t.textContent.trim());
   eq(JSON.stringify(th), JSON.stringify(EXPECTED_COLUMNS), 'columns');
 });
@@ -152,7 +163,7 @@ function readModuleSrc() {
   if (moduleSrc) return Promise.resolve(moduleSrc);
   return new Promise((res, rej) => { const x = new XMLHttpRequest(); x.open('GET', MODULE_FILE); x.onload = () => { moduleSrc = x.responseText; res(moduleSrc); }; x.onerror = () => rej(new Error('cannot read module source')); x.send(); });
 }
-test('shell', 'module source: read-only (GET only), no storage writes, no embedded key, production only in the block list', async () => {
+test('shell', 'module source: read-only (GET only), no storage writes, no embedded key or project reference', async () => {
   const s = await readModuleSrc();
   assert(s && s.length > 1000, 'could not read module source');
   assert(!/method\s*:\s*['"](POST|PUT|PATCH|DELETE)['"]/i.test(s), 'a write method is used');
@@ -160,9 +171,8 @@ test('shell', 'module source: read-only (GET only), no storage writes, no embedd
   assert(!/setItem\s*\(/.test(s), 'localStorage.setItem used');
   assert(!/XMLHttpRequest/.test(s), 'XMLHttpRequest used');
   assert(!/sb_publishable_[A-Za-z0-9]{8,}|sb_secret_[A-Za-z0-9]{8,}|eyJ[A-Za-z0-9_-]{20,}\./.test(s), 'a key/token is embedded in the module');
-  const prodHits = s.split('ywfvifcityihcfvyeisd').length - 1;
-  eq(prodHits, 1, 'production project reference appears outside BLOCKED_HOSTS');
-  assert(/BLOCKED_HOSTS:\s*\['ywfvifcityihcfvyeisd\.supabase\.co'\]/.test(s), 'production host is not in BLOCKED_HOSTS');
+  assert(!/ywfvifcityihcfvyeisd|fjmnvmrciyjnovtkrwlb/.test(s), 'project reference is hard-coded in the module');
+  assert(/BLOCKED_HOSTS:\s*\[\s*\]/.test(s), 'BLOCKED_HOSTS is not empty');
 });
 
 /* ================= 2. Worksheet detection ================= */
@@ -313,7 +323,7 @@ test('real headers', 'headers with leading spaces (" start_time", " sport_name",
 test('real headers', '58-record file with the real headers: 58 records', async () => {
   const res = M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', realRows(58)]]), 'real58.xlsx');
   assert(res.ok, res.errors.join(' | ')); eq(res.records.length, 58, 'records'); eq(text('pdc-count'), '58', 'count shown');
-  eq(bodyRows().length, 58, 'rows rendered');
+  eq(bodyRows().length, 50, 'first page'); assert(/of 58 matching records/.test(text('pdc-page')));
 });
 test('real headers', 'trailing spaces, tabs, line breaks, non-breaking and zero-width spaces around headers are trimmed', async () => {
   const hdr = ['\u200BId', '\tstart_time\n', 'sport_name\u00A0', '  region_name  ', '\uFEFFcompetition_name', 'event_name\r\n', 'Feed_id   ', '\u00A0MappedFeedEvent\t', ' BCMEventName \u200B'];
@@ -492,28 +502,21 @@ test('count', '250 generated rows -> 250 records, shown in "Records detected"', 
   for (let i = 0; i < 250; i++) aoa.push(row(String(5000 + i), '01/03/2026 18:00', 'Spain', 'ACB', String(70000000 + i), 'A' + i + ' - B' + i, 'A' + i + ' - B' + i));
   const res = M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', aoa]]), 'big.xlsx');
   assert(res.ok); eq(res.records.length, 250, 'records'); eq(text('pdc-count'), '250', 'count text');
-  eq(bodyRows().length, 250, 'rendered rows');
+  eq(bodyRows().length, 50, 'first page'); assert(/of 250 matching records/.test(text('pdc-page')));
 });
 function bigRows(n) {
   const aoa = [HEADERS];
   for (let i = 0; i < n; i++) aoa.push(row(String(9000 + i), '01/03/2026 18:00', 'Spain', 'ACB', String(70000000 + i), 'A' + i + ' - B' + i, 'A' + i + ' - B' + i));
   return aoa;
 }
-test('display limit', 'default display limit is 5000', async () => { eq(M.PDC.MAX_RENDER_ROWS, 5000, 'MAX_RENDER_ROWS'); });
-test('display limit', '6200 records: all kept, 5000 displayed, truncation clearly shown', async () => {
+test('pagination', '6200 rows remain accessible across 124 pages', async () => {
   const res = M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', bigRows(6200)]]), 'huge.xlsx');
-  assert(res.ok); eq(M.PDC.records.length, 6200, 'records kept'); eq(text('pdc-count'), '6200', 'records detected');
-  const data = bodyRows().filter(r => !r.classList.contains('pdc-truncated-row'));
-  eq(data.length, 5000, 'data rows displayed');
-  const note = M.doc.querySelector('#pdc-tbody tr.pdc-truncated-row'); assert(note, 'truncation row missing');
-  assert(/first 5000 of 6200/.test(note.textContent) && /remaining 1200/.test(note.textContent), note.textContent);
-  const banner = M.doc.getElementById('pdc-truncated');
-  assert(banner.classList.contains('show') && /first 5000 of 6200/.test(banner.textContent) && /All 6200 records/.test(banner.textContent), banner.textContent);
-  assert(/Total records:\s*6200/.test(text('pdc-summary')) && /Displayed:\s*5000\s*of\s*6200/.test(text('pdc-summary')), text('pdc-summary'));
-  eq(cellsOf(data[4999])[0], String(9000 + 4999), 'last displayed id');
-  eq(M.PDC.records[6199].id, String(9000 + 6199), 'last record kept');
+  assert(res.ok); eq(M.PDC.records.length, 6200); eq(bodyRows().length, 50);
+  assert(/Page 1 of 124/.test(text('pdc-page'))); eq(cellsOf(bodyRows()[49])[0], '9049');
+  M.doc.getElementById('pdc-next').click(); eq(cellsOf(bodyRows()[0])[0], '9050');
+  M.doc.getElementById('pdc-prev').click(); eq(cellsOf(bodyRows()[0])[0], '9000');
 });
-test('display limit', 'Check Events verifies all 6200 records, including the 1200 beyond the display limit', async () => {
+test('pagination', 'Check Events verifies all 6200 records including off-page fixtures', async () => {
   // bigRows(): Spain / ACB, BCM event "Ai - Bi", Sportradar feed. Map every provider team to itself.
   const teams = [];
   for (let i = 0; i < 6200; i++) {
@@ -531,23 +534,12 @@ test('display limit', 'Check Events verifies all 6200 records, including the 120
     eq(M.PDC.records[6199].status, 'Critical', 'record 6200 (not displayed) was verified');
     assert(/Total checked:\s*6200/.test(text('pdc-summary')), text('pdc-summary'));
     eq(cellsOf(bodyRows()[0])[C.id], String(9000 + 6199), 'Critical sorted to the top although it was row 6200');
-    eq(bodyRows().filter(r => !r.classList.contains('pdc-truncated-row')).length, 5000, 'still 5000 displayed');
+    eq(bodyRows().length, 50, 'default page size');
   } finally { M.PDC.mappings = null; }
 });
-test('display limit', 'with a lowered limit the cut-off follows the setting; records are unaffected', async () => {
-  const saved = M.PDC.MAX_RENDER_ROWS;
-  try {
-    M.PDC.MAX_RENDER_ROWS = 10;
-    M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', bigRows(25)]]), 'b.xlsx');
-    eq(M.PDC.records.length, 25, 'records'); eq(bodyRows().filter(r => !r.classList.contains('pdc-truncated-row')).length, 10, 'displayed');
-    assert(/first 10 of 25/.test(M.doc.getElementById('pdc-truncated').textContent), 'banner');
-  } finally { M.PDC.MAX_RENDER_ROWS = saved; }
-});
-test('display limit', 'no truncation notice when records fit (5000 exactly)', async () => {
-  M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', bigRows(5000)]]), 'c.xlsx');
-  eq(bodyRows().length, 5000, 'rows'); eq(M.doc.querySelectorAll('#pdc-tbody tr.pdc-truncated-row').length, 0, 'note row');
-  assert(!M.doc.getElementById('pdc-truncated').classList.contains('show'), 'banner shown');
-  assert(!/Displayed:/.test(text('pdc-summary')), text('pdc-summary'));
+test('pagination', 'single page disables both paging controls', async () => {
+  M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', bigRows(25)]]), 'short.xlsx');
+  eq(bodyRows().length, 25); assert(M.doc.getElementById('pdc-prev').disabled && M.doc.getElementById('pdc-next').disabled);
 });
 test('count', 'Excel-numeric Id and Feed_id are read as plain digits', async () => {
   const aoa = sampleRows(); aoa[1][0] = 1001; aoa[1][6] = 71234567;
@@ -556,12 +548,12 @@ test('count', 'Excel-numeric Id and Feed_id are read as plain digits', async () 
 });
 
 /* ================= 7. Rendering ================= */
-test('render', 'before checking: each record renders one row with the eight cells in order and result Pending', async () => {
+test('render', 'before checking: each record renders one row with the ten cells in order and result Pending', async () => {
   M.PDC.mappings = null;
   M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', sampleRows()]]), 'clone.xlsx');
   const rs = bodyRows(); eq(rs.length, 3, 'rows');
   const c = cellsOf(rs[0]);
-  eq(c.length, 8, 'cells');
+  eq(c.length, 10, 'cells');
   eq(JSON.stringify(c.slice(0, 7)), JSON.stringify(['1001', 'ACB', 'Spain', 'Real Madrid - FC Barcelona', 'Real Madrid - Barcelona', 'Sportradar', 'Pending']), 'row 1');
   eq(c[C.issue], '', 'no issue');
   eq(cellsOf(rs[1])[C.provider], 'BetGenius', 'BG provider'); eq(cellsOf(rs[2])[C.provider], 'Sportradar', 'sr: provider');
@@ -573,17 +565,19 @@ test('render', 'summary shows total and pending counts', async () => {
 test('render', 'file name is displayed and Check Events is enabled after a valid file', async () => {
   eq(text('pdc-filename'), 'clone.xlsx', 'filename'); assert(!M.doc.getElementById('pdc-check').disabled, 'button enabled');
 });
-test('render', 'blocker: with no development key configured, Check Events checks nothing and records stay Pending', async () => {
+test('render', 'blocker: with no publishable key configured, Check Events checks nothing and records stay Pending', async () => {
   M.PDC.mappings = null;
-  const calls = []; M.PDC.fetchImpl = (u) => { calls.push(u); return Promise.reject(new Error('must not be called')); };
-  try {
+  const calls = [];
+  // Explicitly unconfigured key, independent of any pdc-config.local.js on this machine.
+  await withConfig({ supabaseUrl: DEV, publishableKey: '' }, async () => {
+    M.PDC.fetchImpl = (u) => { calls.push(u); return Promise.reject(new Error('must not be called')); };
     const out = await M.PDC.checkEvents();
-    assert(!out.ok && /No development publishable key/.test(out.error), JSON.stringify(out));
+    assert(!out.ok && /No publishable key/.test(out.error), JSON.stringify(out));
     eq(calls.length, 0, 'network calls');
     assert(bodyRows().every(r => cellsOf(r)[C.result] === 'Pending'), 'all Pending');
     assert(/were not checked/.test(text('pdc-message')) && /remain Pending/.test(text('pdc-message')), text('pdc-message'));
     assert(!M.doc.getElementById('pdc-check').disabled, 'button re-enabled');
-  } finally { M.PDC.fetchImpl = null; }
+  });
 });
 test('render', 'cell text is HTML-escaped (no markup injection from the file)', async () => {
   const aoa = sampleRows(); aoa[1][8] = '<img src=x onerror="window.__pdcXss=1">Team A - Team B';
@@ -677,7 +671,7 @@ test('verify', 'a mapping row with bcm_team N/A does not resolve -> Unmapped', a
 });
 test('verify', 'one side on the wrong slot + other side unmapped -> Critical (conclusive error)', async () => {
   const v = V({ mappedFeedEvent: 'FC Barcelona - Unknown Club' });
-  eq(v.result, 'Critical', 'result'); assert(/Home\/Away Reversed/.test(v.issue) && /Unmapped Team/.test(v.issue), v.issue);
+  eq(v.result, 'Critical', 'result'); assert(!/Home\/Away Reversed/.test(v.issue) && /opposite BCM side/.test(v.issue) && /Unmapped Team/.test(v.issue), v.issue);
 });
 test('verify', 'league not found -> High; teams are NOT resolved against another league', async () => {
   const v = V({ competition: 'Liga Endesa' });
@@ -827,16 +821,14 @@ test('loader', 'reads leagues and teams from the dev project with GET only, publ
     } finally { M.PDC.PAGE_SIZE = savedPage; }
   });
 });
-test('loader', 'production project is refused without any request', async () => {
+test('loader', 'League Mapper project is accepted (read-only GET requests)', async () => {
   await withConfig({ supabaseUrl: 'https://ywfvifcityihcfvyeisd.supabase.co', publishableKey: 'sb_publishable_TESTONLY' }, async () => {
-    let n = 0; M.PDC.fetchImpl = () => { n++; return Promise.resolve(fakeResponse(200, [])); };
-    let err = null; try { await M.PDC.loadMappings(); } catch (e) { err = e; }
-    assert(err && /production League Mapper project is not allowed/.test(err.message), err && err.message); eq(n, 0, 'requests');
+    eq(M.PDC.checkSourceConfig(M.PDC.sourceConfig()), '', 'config accepted');
   });
 });
 test('loader', 'secret / service-role keys are refused; only a publishable key is accepted', async () => {
   const fakeJwt = role => 'eyJhbGciOiJIUzI1NiJ9.' + btoa(JSON.stringify({ role })).replace(/=+$/, '') + '.sig';
-  const cases = [['sb_secret_abc', /secret \/ service-role/], [fakeJwt('service_role'), /role "service_role"/], ['plainkey', /not a Supabase publishable key/], ['', /No development publishable key/]];
+  const cases = [['sb_secret_abc', /secret \/ service-role/], [fakeJwt('service_role'), /role "service_role"/], ['plainkey', /not a Supabase publishable key/], ['', /No publishable key/]];
   for (const [key, re] of cases) {
     eq(M.PDC.checkSourceConfig({ url: DEV, key }).length > 0, true, 'refused: ' + key);
     assert(re.test(M.PDC.checkSourceConfig({ url: DEV, key })), key + ' -> ' + M.PDC.checkSourceConfig({ url: DEV, key }));
@@ -879,7 +871,7 @@ test('loader', 'RLS / permission refusal (403) and missing table (404) give clea
     assert(err && /refused read access to "leagues"/.test(err.message) && /Row Level Security/.test(err.message), err && err.message);
     M.PDC.fetchImpl = url => Promise.resolve(/teams/.test(url) ? fakeResponse(404, '{"code":"PGRST205"}') : fakeResponse(200, []));
     err = null; try { await M.PDC.loadMappings(); } catch (e) { err = e; }
-    assert(err && /Table "teams" does not exist in the development project/.test(err.message), err && err.message);
+    assert(err && /Table "teams" does not exist in the configured project/.test(err.message), err && err.message);
     M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', sampleRows()]]), 'rls.xlsx');
     const out = await M.PDC.checkEvents();
     assert(!out.ok, 'should fail'); assert(M.PDC.records.every(r => r.status === 'Pending'), 'Pending');
@@ -893,6 +885,101 @@ test('loader', 'mappings are loaded once and reused by later checks', async () =
     assert((await M.PDC.checkEvents()).ok, 'first'); const first = n;
     assert((await M.PDC.checkEvents()).ok, 'second'); eq(n, first, 'requests on second check');
     eq(first, 2, 'one request per table');
+  });
+});
+
+/* ================= 7b. Sign-in bypassed (PDC.AUTH_REQUIRED = false, the default) ================= */
+async function withoutSignIn(fn) {
+  const savedAuth = M.PDC.auth;
+  M.PDC.AUTH_REQUIRED = false;
+  M.PDC.auth = null;                     // proves nothing in this mode needs an auth instance
+  try { return await fn(); }
+  finally { M.PDC.AUTH_REQUIRED = true; M.PDC.auth = savedAuth; M.PDC.attachAuth(stubAuth('active')); }
+}
+test('no sign-in', 'default: sign-in is bypassed and the page opens on the upload screen', async () => {
+  eq(M.initial.authRequired, false, 'PDC.AUTH_REQUIRED on load');
+  eq(M.initial.auth, null, 'no auth instance is created');
+  eq(M.initial.mainHidden, false, 'main screen hidden');
+  eq(M.initial.signInHidden, true, 'sign-in screen shown');
+  eq(M.initial.setPwHidden, true, 'set-password screen shown');
+  eq(M.initial.userbarHidden, true, 'user bar shown');
+  const s = await readModuleSrc();
+  assert(/AUTH_REQUIRED:\s*false,/.test(s), 'AUTH_REQUIRED is not false in the module source');
+});
+test('no sign-in', 'Check Events reads leagues/teams with GET and the publishable key as apikey only (no Authorization header), then verifies', async () => {
+  await withConfig({ supabaseUrl: DEV, publishableKey: 'sb_publishable_TESTONLY' }, async () => {
+    await withoutSignIn(async () => {
+      const m = baseMappings(); const calls = [];
+      M.PDC.fetchImpl = (url, opt) => { calls.push({ url, opt }); return Promise.resolve(fakeResponse(200, /leagues/.test(url) ? m.leagues : m.teams)); };
+      M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', verifyRows()]]), 'nosignin.xlsx');
+      const out = await M.PDC.checkEvents();
+      assert(out.ok, JSON.stringify(out));
+      eq(calls.length, 2, 'one request per table');
+      assert(calls.every(c => c.opt.method === 'GET'), 'non-GET call');
+      assert(calls.every(c => c.url.indexOf(DEV + '/rest/v1/') === 0), 'not the configured project');
+      assert(calls.every(c => c.opt.headers.apikey === 'sb_publishable_TESTONLY'), 'apikey header');
+      assert(calls.every(c => !('Authorization' in c.opt.headers)), 'Authorization header sent');
+      assert(M.PDC.records.every(r => r.status !== 'Pending'), 'records were not verified');
+    });
+  });
+});
+test('no sign-in', 'anonymous read refused (401/403) or RLS returns no rows: clear message, no retry, records stay Pending', async () => {
+  await withConfig({ supabaseUrl: DEV, publishableKey: 'sb_publishable_TESTONLY' }, async () => {
+    await withoutSignIn(async () => {
+      M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', sampleRows()]]), 'refused.xlsx');
+      for (const status of [401, 403]) {
+        let n = 0; M.PDC.mappings = null;
+        M.PDC.fetchImpl = () => { n++; return Promise.resolve(fakeResponse(status, '{"code":"42501","message":"permission denied"}')); };
+        const out = await M.PDC.checkEvents();
+        assert(!out.ok && /refused read access/.test(out.error) && /Row Level Security/.test(out.error), status + ': ' + out.error);
+        assert(!/session|sign in/i.test(out.error), status + ': mentions sign-in: ' + out.error);
+        eq(n, 2, status + ': requests (one per table, no retry)');
+        assert(M.PDC.records.every(r => r.status === 'Pending'), status + ': Pending');
+      }
+      M.PDC.mappings = null;
+      M.PDC.fetchImpl = () => Promise.resolve(fakeResponse(200, []));
+      const out = await M.PDC.checkEvents();
+      assert(!out.ok && /No League Mapper data was returned/.test(out.error) && /anonymous reads/.test(out.error), out.error);
+    });
+  });
+});
+test('no sign-in', 'error messages show Supabase\'s own reason and tell a rejected key apart from missing read access', async () => {
+  await withConfig({ supabaseUrl: DEV, publishableKey: 'sb_publishable_TESTONLY' }, async () => {
+    await withoutSignIn(async () => {
+      M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', sampleRows()]]), 'reason.xlsx');
+      M.PDC.mappings = null;
+      M.PDC.fetchImpl = () => Promise.resolve(fakeResponse(401, '{"message":"Invalid API key","hint":"Double check your Supabase `anon` or `service_role` API key."}'));
+      let out = await M.PDC.checkEvents();
+      assert(!out.ok && /rejected the publishable key/.test(out.error) && /Supabase says: Invalid API key/.test(out.error), out.error);
+      assert(!/Row Level Security/.test(out.error), 'bad key reported as RLS: ' + out.error);
+      M.PDC.mappings = null;
+      M.PDC.fetchImpl = () => Promise.resolve(fakeResponse(401, '{"code":"42501","message":"permission denied for table teams","hint":null}'));
+      out = await M.PDC.checkEvents();
+      assert(!out.ok && /refused read access/.test(out.error) && /Supabase says: permission denied for table teams; code 42501/.test(out.error), out.error);
+      M.PDC.mappings = null;
+      M.PDC.fetchImpl = () => Promise.resolve(fakeResponse(401, '{"message":"bad sb_publishable_ABCDEFGHIJKL and eyJabc.def.ghi"}'));
+      out = await M.PDC.checkEvents();
+      assert(!/sb_publishable_ABCDEFGHIJKL|eyJabc\.def\.ghi/.test(out.error) && /\[redacted\]/.test(out.error), 'key or token not masked: ' + out.error);
+    });
+  });
+});
+test('no sign-in', 'missing URL, secret keys and missing keys are refused without any request', async () => {
+  await withoutSignIn(async () => {
+    const cases = [
+      [{ publishableKey: 'sb_publishable_TESTONLY' }, /No Supabase URL is configured/],
+      [{ supabaseUrl: '  ', publishableKey: 'sb_publishable_TESTONLY' }, /No Supabase URL is configured/],
+      [{ supabaseUrl: DEV, publishableKey: 'sb_secret_abcdefgh' }, /secret \/ service-role/],
+      [{ supabaseUrl: DEV, publishableKey: '' }, /No publishable key/]
+    ];
+    for (const [cfg, re] of cases) {
+      await withConfig(cfg, async () => {
+        let n = 0; M.PDC.fetchImpl = () => { n++; return Promise.resolve(fakeResponse(200, [])); };
+        M.PDC.acceptWorkbook(makeWb([['Cloned_events_details', sampleRows()]]), 'refuse.xlsx');
+        const out = await M.PDC.checkEvents();
+        assert(!out.ok && re.test(out.error), cfg.publishableKey + ' -> ' + out.error);
+        eq(n, 0, 'requests');
+      });
+    }
   });
 });
 
@@ -953,9 +1040,98 @@ test('auth', 'module has no sign-up anywhere: no signUp function, no sign-up/reg
   const helper = await new Promise((res, rej) => { const x = new XMLHttpRequest(); x.open('GET', 'pdc_auth.js'); x.onload = () => res(x.responseText); x.onerror = rej; x.send(); });
   assert(!/\/auth\/v1\/signup/.test(helper) && !/signUp\s*[:(]/.test(helper), 'pdc_auth.js contains sign-up');
 });
-test('auth', 'without development configuration the page shows the configuration message and no main screen', async () => {
-  eq(M.initialAuthGate, 'notConfigured', 'initial gate');
-  assert(/publishable key/i.test(M.initialAuthMessage), M.initialAuthMessage);
+/* ---------------- configuration loading ---------------- */
+function readText(path) {
+  return new Promise(res => { const x = new XMLHttpRequest(); x.open('GET', path); x.onload = () => res(x.status === 0 || x.status === 200 ? x.responseText : null); x.onerror = () => res(null); try { x.send(); } catch (e) { res(null); } });
+}
+// Run a config file in an isolated object instead of the real window.
+function evalConfig(src) { const sbx = {}; new Function('window', src)(sbx); return sbx.PDC_CONFIG; }
+const PLACEHOLDER = 'REPLACE_WITH_DEV_PUBLISHABLE_KEY';
+
+test('config', 'load order: pdc-config.js, then pdc-config.local.js (local only), then pdc_auth.js', async () => {
+  const s = await readModuleSrc();
+  const iHosted = s.indexOf('<script src="pdc-config.js"><\/script>');
+  const iLocal = s.indexOf("document.write('<script src=\"pdc-config.local.js\"");
+  const iAuth = s.indexOf('<script src="pdc_auth.js"><\/script>');
+  assert(iHosted > 0 && iLocal > 0 && iAuth > 0, 'tags not found: ' + [iHosted, iLocal, iAuth]);
+  assert(iHosted < iLocal && iLocal < iAuth, 'wrong order: ' + [iHosted, iLocal, iAuth]);
+  eq((s.match(/src=\\?"pdc-config\.local\.js/g) || []).length, 1, 'pdc-config.local.js requested in more than one place');
+  assert(/if \(window\.PDC_IS_LOCAL_ORIGIN\(window\.location\)\) \{\s*document\.write\('<script src="pdc-config\.local\.js"/.test(s), 'local config is not guarded by PDC_IS_LOCAL_ORIGIN');
+  const tags = Array.from(M.doc.querySelectorAll('script[src]')).map(x => x.getAttribute('src'));
+  assert(tags.indexOf('pdc-config.js') !== -1 && tags.indexOf('pdc-config.js') < tags.indexOf('pdc_auth.js'), 'runtime order: ' + JSON.stringify(tags));
+});
+test('config', 'pdc-config.local.js is requested only on localhost / file:// (never on GitHub Pages)', async () => {
+  const L = M.win.PDC_IS_LOCAL_ORIGIN;
+  eq(typeof L, 'function', 'PDC_IS_LOCAL_ORIGIN');
+  [['file:', ''], ['http:', 'localhost'], ['http:', '127.0.0.1'], ['http:', '[::1]'], ['https:', 'LOCALHOST']]
+    .forEach(([p, h]) => eq(L({ protocol: p, hostname: h }), true, p + '//' + h));
+  [['https:', 'entain.github.io'], ['https:', 'localhost.example.com'], ['https:', 'example.com'], ['http:', '10.0.0.5']]
+    .forEach(([p, h]) => eq(L({ protocol: p, hostname: h }), false, p + '//' + h));
+  eq(L(null), false, 'no location');
+});
+test('config', 'hosted pdc-config.js: production League Mapper URL and publishable key or placeholder, no secret', async () => {
+  const src = await readText('pdc-config.js');
+  assert(src, 'pdc-config.js could not be read');
+  // The warning comment names sb_secret_; scan the code only.
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+  assert(!/sb_secret_|service_role|eyJ[A-Za-z0-9_-]{10,}/i.test(code), 'secret / service-role / JWT value in pdc-config.js');
+  const c = evalConfig(src);
+  eq(JSON.stringify(Object.keys(c).sort()), JSON.stringify(['publishableKey', 'supabaseUrl']), 'properties');
+  eq(c.supabaseUrl, 'https://ywfvifcityihcfvyeisd.supabase.co', 'hosted League Mapper URL');
+  assert(c.publishableKey === PLACEHOLDER || /^sb_publishable_/.test(c.publishableKey), 'publishableKey is neither the placeholder nor a publishable key');
+  const problem = M.PDC.checkSourceConfig({ url: c.supabaseUrl, key: c.publishableKey, loaded: true });
+  if (c.publishableKey === PLACEHOLDER) assert(/placeholder/i.test(problem) && /pdc-config\.js/.test(problem), problem);
+  else eq(problem, '', 'hosted configuration refused');
+});
+test('config', 'in the page: hosted config loaded first; pdc-config.local.js replaces it when present', async () => {
+  assert(M.doc.querySelector('script[src="pdc-config.js"]'), 'pdc-config.js tag missing');
+  const hosted = evalConfig(await readText('pdc-config.js'));
+  const localSrc = await readText('pdc-config.local.js');
+  const localTag = M.doc.querySelector('script[src="pdc-config.local.js"]');
+  const live = M.win.PDC_CONFIG;
+  assert(live && typeof live === 'object', 'window.PDC_CONFIG not set in the page');
+  if (localSrc && localTag) {
+    const local = evalConfig(localSrc);
+    // Compare without printing the key.
+    assert(live.supabaseUrl === local.supabaseUrl && live.publishableKey === local.publishableKey, 'local configuration did not override the hosted one');
+  } else {
+    eq(live.supabaseUrl, hosted.supabaseUrl, 'hosted supabaseUrl');
+    assert(live.publishableKey === hosted.publishableKey, 'hosted publishableKey not in effect');
+  }
+  eq(M.PDC.sourceConfig().loaded, true, 'sourceConfig().loaded');
+});
+test('config', 'missing configuration: clear message on the page and no sign-in or main screen', async () => {
+  const savedProblem = M.PDC.authConfigProblem;
+  try {
+    await withConfig(undefined, async () => {
+      const cfg = M.PDC.sourceConfig();
+      eq(cfg.loaded, false, 'loaded');
+      const msg = M.PDC.checkSourceConfig(cfg);
+      assert(/No Supabase configuration was loaded/.test(msg) && /pdc-config\.js/.test(msg) && /publishable key/.test(msg), msg);
+      M.PDC.authConfigProblem = msg;
+      M.PDC.renderAuth({ gate: 'notConfigured', message: '' });
+      eq(text('pdc-auth-message'), msg, 'message shown');
+      assert(/\berror\b/.test(M.doc.getElementById('pdc-auth-message').className), 'message not styled as an error');
+      assert(M.doc.getElementById('pdc-main').hidden, 'main screen visible');
+      assert(M.doc.getElementById('pdc-signin').hidden, 'sign-in visible');
+    });
+    await withConfig({ supabaseUrl: DEV, publishableKey: '' }, async () => {
+      assert(/No publishable key is configured/.test(M.PDC.checkSourceConfig(M.PDC.sourceConfig())), 'empty key');
+    });
+    await withConfig({ supabaseUrl: DEV, publishableKey: PLACEHOLDER }, async () => {
+      assert(/placeholder/.test(M.PDC.checkSourceConfig(M.PDC.sourceConfig())), 'placeholder key');
+    });
+    await withConfig({ supabaseUrl: DEV, publishableKey: 'sb_secret_abcdefgh' }, async () => {
+      assert(/secret/.test(M.PDC.checkSourceConfig(M.PDC.sourceConfig())), 'secret key');
+    });
+    await withConfig({ supabaseUrl: 'https://ywfvifcityihcfvyeisd.supabase.co', publishableKey: 'sb_publishable_ok' }, async () => {
+      eq(M.PDC.checkSourceConfig(M.PDC.sourceConfig()), '', 'League Mapper URL accepted');
+    });
+  } finally {
+    M.PDC.authConfigProblem = savedProblem;
+    M.PDC.renderAuth();
+  }
+  assert(!M.doc.getElementById('pdc-main').hidden, 'main screen not restored');
 });
 test('auth', 'redirect parsing: invite tokens and expired-link errors', async () => {
   const P = M.win.PDC_AUTH.parseRedirect;
@@ -1204,6 +1380,13 @@ test('integration', 'opening the tab loads the module, shows only its panel, and
     eq(f.contentWindow.__pdcMark, 'kept', 'module document was reloaded');
   });
 });
+test('integration', 'header link opens Priority Datafeed Check in a new browser tab', async () => {
+  await withMapper('user', async h => {
+    const a = h.doc.getElementById('pdc-header-link'); assert(a, 'header link missing');
+    eq(a.getAttribute('href'), MODULE_FILE, 'href'); eq(a.getAttribute('target'), '_blank', 'target'); assert(/noopener/.test(a.rel), 'rel noopener');
+    assert(a.closest('.user-bar'), 'link is in the top bar');
+  });
+});
 test('integration', 'existing iframe tabs still lazy-load their own files', async () => {
   await withMapper('user', async h => {
     h.ev('UI').switchTab('lbc'); assert(h.doc.getElementById('lbc-frame').src.indexOf('lbc-matcher.html') !== -1, 'lbc');
@@ -1212,6 +1395,8 @@ test('integration', 'existing iframe tabs still lazy-load their own files', asyn
   });
 });
 
+window.registerPdcInputRegressions(test, () => M);
+registerPdcLifecycleRegressions();
 /* ---------------- run ---------------- */
 window.addEventListener('load', async () => {
   publish(false);
@@ -1225,5 +1410,7 @@ window.addEventListener('load', async () => {
   publish(true);
 });
 </script>
+<script src="pdc-ui-regressions.js"></script>
+<script src="pdc-interaction-regressions.js"></script>
 </body>
 </html>
