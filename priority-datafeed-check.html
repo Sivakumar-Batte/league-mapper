@@ -71,6 +71,14 @@ button.primary:disabled{opacity:.5;cursor:not-allowed;}
 #pdc-change{display:none;}
 #pdc-upload.compact{padding:10px 20px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;}
 #pdc-upload.compact>label,#pdc-upload.compact>input[type=file],#pdc-upload.compact>.hint{display:none;}
+#pdc-upload.compact>.daycheck{display:none;}
+.daycheck{margin-top:14px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-alt);}
+.daycheck summary{cursor:pointer;font-weight:600;}
+.daycheck summary .muted{font-weight:400;margin-left:6px;color:var(--text-dim);}
+.daycheck label{margin:10px 0 4px;font-size:12.5px;}
+.daycheck textarea{display:block;width:100%;max-width:760px;padding:7px 9px;border:1px solid var(--control-border);border-radius:6px;background:var(--surface);color:var(--text);font:12.5px/1.4 Consolas,ui-monospace,monospace;}
+.daycheck .actions{margin-top:8px;}
+.prov-league{margin-top:2px;font-size:12px;color:var(--text-dim);}
 #pdc-upload.compact .file-info,#pdc-upload.compact .msg,#pdc-upload.compact .actions{margin-top:0;}
 #pdc-upload.compact .msg{padding:6px 12px;flex:1 1 320px;}
 #pdc-upload.compact #pdc-change{display:inline-block;}
@@ -152,6 +160,26 @@ button.primary.busy::before{content:"";display:inline-block;width:12px;height:12
 @keyframes pdcspin{to{transform:rotate(360deg);}}
 .kbd{display:inline-block;padding:0 5px;border:1px solid var(--control-border);border-radius:4px;font-size:11px;}
 @media (prefers-reduced-motion:reduce){.chip,#pdc-upload{transition:none;}button.primary.busy::before{animation:none;}}
+dialog#pdc-aliases{width:min(760px,calc(100% - 32px));max-height:calc(100vh - 48px);overflow:auto;padding:20px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);color:var(--text);box-shadow:0 12px 32px rgba(0,0,0,.3);}
+dialog#pdc-aliases::backdrop{background:rgba(15,23,42,.5);}
+.dlg-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;}
+.dlg-head .panel-title{margin:0;}
+.alias-form{display:grid;grid-template-columns:minmax(150px,170px) minmax(110px,150px) 1fr 1fr auto;gap:8px 12px;align-items:end;margin:12px 0;}
+.alias-form label{margin:0;font-size:12.5px;}
+.alias-form input,.alias-form select{display:block;width:100%;margin-top:4px;padding:7px 9px;border:1px solid var(--control-border);border-radius:6px;background:var(--surface);color:var(--text);font:inherit;}
+@media (max-width:640px){.alias-form{grid-template-columns:1fr;}}
+#pdc-alias-table{margin:0;}
+.unmapped .copy-name{margin-left:8px;padding:2px 10px;font-size:12.5px;}
+.copy-status{margin-left:6px;color:var(--success);font-weight:600;}
+.copy-fallback{margin-left:6px;padding:2px 6px;font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--control-border);border-radius:4px;}
+.dlg-sub{margin:22px 0 4px;}
+.alias-form.team-form{grid-template-columns:1fr 1fr 1fr 1fr auto;}
+@media (max-width:640px){.alias-form.team-form{grid-template-columns:1fr;}}
+#pdc-team-table{margin:0;}
+.share-bar{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin:8px 0 4px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-alt);font-size:13px;}
+.share-bar.pending{border-color:var(--warn);}
+.src-team{color:var(--text-dim);}
+.src-mine{color:var(--warn);font-weight:600;}
 </style>
 </head>
 <body>
@@ -202,14 +230,29 @@ button.primary.busy::before{content:"";display:inline-block;width:12px;height:12
   <input type="file" id="pdc-file" accept=".xlsx,.xls">
   <div class="hint">Worksheet <code>Cloned_events_details</code>. Dates are read as DD/MM/YYYY and shown exactly as in the file (no timezone change).</div>
   <div class="drop-hint">You can also drag and drop the Excel file onto this panel.</div>
+  <details class="daycheck" id="pdc-daycheck">
+    <summary>Day Checks (optional) <span class="muted" id="pdc-day-summary" hidden></span></summary>
+    <div class="hint">Adds the provider's own league to each event, matched by Mainbet_id (or Feed_id), so the check can tell when an event was created under the wrong BCM league. Needs the Mainbet_id and League columns.</div>
+    <label for="pdc-day-file">Day Checks file (Excel)</label>
+    <input type="file" id="pdc-day-file" accept=".xlsx,.xls,.csv">
+    <label for="pdc-day-paste">Or paste the rows from Excel, including the header row</label>
+    <textarea id="pdc-day-paste" rows="4" spellcheck="false"></textarea>
+    <div class="actions">
+      <button type="button" class="secondary" id="pdc-day-use">Use pasted rows</button>
+      <button type="button" class="secondary" id="pdc-day-clear">Clear day checks</button>
+    </div>
+    <div class="msg" id="pdc-day-msg" role="status"></div>
+  </details>
   <div class="file-info" id="pdc-file-info" aria-live="polite">
     <span>File: <b id="pdc-filename" class="muted">none selected</b></span>
     <span>Records detected: <b id="pdc-count" class="muted">&ndash;</b></span>
+    <span id="pdc-day-info" hidden></span>
   </div>
   <div class="msg" id="pdc-message" role="alert"></div>
   <div class="actions">
     <button type="button" class="primary" id="pdc-check" disabled>Check Events</button>
     <button type="button" id="pdc-change">Change file</button>
+    <button type="button" class="secondary" id="pdc-aliases-open" title="Old and new league or country names">Name conversions <span class="kbd" id="pdc-aliases-count">0</span></button>
   </div>
 </section>
 
@@ -239,7 +282,7 @@ button.primary.busy::before{content:"";display:inline-block;width:12px;height:12
     <table id="pdc-table">
       <thead>
         <tr>
-          <th>BCM ID</th>
+          <th>mainbet_id</th>
           <th data-sort="competition" tabindex="0">Competition</th>
           <th>Country</th>
           <th>Provider Event</th>
@@ -255,8 +298,67 @@ button.primary.busy::before{content:"";display:inline-block;width:12px;height:12
     </table>
   </div>
 </section>
+<dialog id="pdc-aliases" aria-labelledby="pdc-aliases-title">
+  <div class="dlg-head">
+    <h2 class="panel-title" id="pdc-aliases-title">Name conversions</h2>
+    <button type="button" class="secondary" id="pdc-aliases-close">Close</button>
+  </div>
+  <p class="hint">Use this when the Clone Report still has an old league or country name and League Mapper has the new one. The old name is replaced by the new name before the check. A League conversion applies only to the country you enter, because different countries can have a league with the same name. Leave the country blank to apply it to every country; a conversion with a country always wins over one without. League Mapper itself is never changed. Everyone uses the team list; what you add here applies on this computer at once and reaches colleagues after you click Export for team and upload the file to GitHub.</p>
+  <div class="share-bar" id="pdc-share-bar">
+    <span id="pdc-share-status" role="status"></span>
+    <button type="button" class="secondary" id="pdc-export-team">Export for team</button>
+  </div>
+  <form id="pdc-alias-form" class="alias-form" novalidate>
+    <label>Applies to
+      <select id="pdc-alias-type"><option value="competition">League (competition_name)</option><option value="country">Country (region_name)</option></select>
+    </label>
+    <label>Country (in the file)
+      <input type="text" id="pdc-alias-country" maxlength="200" autocomplete="off" placeholder="blank = any country">
+    </label>
+    <label>Old name (in the file)
+      <input type="text" id="pdc-alias-from" maxlength="200" autocomplete="off">
+    </label>
+    <label>New name (in League Mapper)
+      <input type="text" id="pdc-alias-to" maxlength="200" autocomplete="off">
+    </label>
+    <button type="submit" class="primary" id="pdc-alias-add">Add</button>
+  </form>
+  <div class="msg" id="pdc-alias-msg" role="status"></div>
+  <div class="table-wrap">
+    <table id="pdc-alias-table">
+      <thead><tr><th>Applies to</th><th>Country</th><th>Old name</th><th>New name</th><th>Source</th><th>Action</th></tr></thead>
+      <tbody id="pdc-alias-body"></tbody>
+    </table>
+  </div>
+  <h3 class="panel-title dlg-sub">Same team with two BCM names</h3>
+  <p class="hint">Use this when BCM has the same team twice under different names, for example an event was created with "Al Ahli" but League Mapper has "Al Ahli SC". Enter the country and league as they are in League Mapper, and the two BCM team names. Either name is then accepted as correct for that league, in either order, and the row says so. League Mapper itself is never changed. Shared with the team the same way as the conversions above.</p>
+  <form id="pdc-team-form" class="alias-form team-form" novalidate>
+    <label>Country (League Mapper)
+      <input type="text" id="pdc-team-country" maxlength="200" autocomplete="off">
+    </label>
+    <label>League (League Mapper)
+      <input type="text" id="pdc-team-league" maxlength="200" autocomplete="off">
+    </label>
+    <label>BCM team name 1
+      <input type="text" id="pdc-team-a" maxlength="200" autocomplete="off">
+    </label>
+    <label>BCM team name 2
+      <input type="text" id="pdc-team-b" maxlength="200" autocomplete="off">
+    </label>
+    <button type="submit" class="primary" id="pdc-team-add">Add</button>
+  </form>
+  <div class="msg" id="pdc-team-msg" role="status"></div>
+  <div class="table-wrap">
+    <table id="pdc-team-table">
+      <thead><tr><th>Country</th><th>League</th><th>BCM team name 1</th><th>BCM team name 2</th><th>Source</th><th>Action</th></tr></thead>
+      <tbody id="pdc-team-body"></tbody>
+    </table>
+  </div>
+</dialog>
 </div>
 
+<!-- Team name conversions and same-team pairs, shared with everyone (see the file itself). -->
+<script src="pdc-name-conversions.js"></script>
 <script>
 (function () {
 'use strict';
@@ -269,7 +371,7 @@ var PDC = {
   SHEET_NAME: 'Cloned_events_details',
   // key -> header text in the worksheet
   COLUMNS: {
-    id: 'Id',
+    id: 'mainbet_id',
     startTime: 'start_time',
     sport: 'sport_name',
     region: 'region_name',
@@ -279,6 +381,8 @@ var PDC = {
     mappedFeedEvent: 'MappedFeedEvent',
     bcmEventName: 'BCMEventName'
   },
+  // Older Clone Reports named the first column "Id"; it is still read when mainbet_id is absent.
+  COLUMN_ALTERNATES: { id: ['Id'] },
   // Columns the file must contain. sport_name is required because sport + country + competition
   // identify the League Mapper records. event_name is recognised but optional.
   REQUIRED: ['id', 'startTime', 'sport', 'region', 'competition', 'feedId', 'mappedFeedEvent', 'bcmEventName'],
@@ -496,7 +600,10 @@ PDC.readSheetRows = function (ws) {
   }
   if (!occupied.size) return out;
   out.firstRowNo = headerRow + 1;
-  var known = new Set(Object.keys(PDC.COLUMNS).map(function (k) { return headerKey(PDC.COLUMNS[k]); }));
+  var known = new Set();
+  Object.keys(PDC.COLUMNS).forEach(function (k) {
+    [PDC.COLUMNS[k]].concat(PDC.COLUMN_ALTERNATES[k] || []).forEach(function (name) { known.add(headerKey(name)); });
+  });
   var cols = [], seen = new Set();
   header.forEach(function (h, c) {
     var k = headerKey(h);
@@ -547,16 +654,23 @@ PDC.parseWorkbook = function (wb) {
   var header = rows[0].map(normalizeHeader);
   var pos = {}, duplicates = [];
   Object.keys(PDC.COLUMNS).forEach(function (key) {
-    var h = headerKey(PDC.COLUMNS[key]);
-    header.forEach(function (value, c) {
-      if (headerKey(value) !== h) return;
-      if (pos[key] === undefined) pos[key] = c;
-      else if (PDC.REQUIRED.includes(key) && !duplicates.includes(h)) duplicates.push(h);
-    });
+    // The current header name wins; an alternate (older) name is used only when it is absent.
+    var names = [PDC.COLUMNS[key]].concat(PDC.COLUMN_ALTERNATES[key] || []);
+    for (var n = 0; n < names.length && pos[key] === undefined; n++) {
+      var h = headerKey(names[n]);
+      header.forEach(function (value, c) {
+        if (headerKey(value) !== h) return;
+        if (pos[key] === undefined) pos[key] = c;
+        else if (PDC.REQUIRED.includes(key) && !duplicates.includes(h)) duplicates.push(h);
+      });
+    }
   });
   if (duplicates.length) return fail('Duplicate required column(s): ' + duplicates.join(', ') + '.');
   var missing = PDC.REQUIRED.filter(function (k) { return pos[k] === undefined; })
-    .map(function (k) { return PDC.COLUMNS[k]; });
+    .map(function (k) {
+      var alt = PDC.COLUMN_ALTERNATES[k];
+      return PDC.COLUMNS[k] + (alt && alt.length ? ' (older reports: ' + alt.join(', ') + ')' : '');
+    });
   if (missing.length) {
     var found = header.map(clean).filter(Boolean);
     return fail('Missing required column(s): ' + missing.join(', ') + '.\nColumns found: ' +
@@ -578,9 +692,9 @@ PDC.parseWorkbook = function (wb) {
     var rawStart = cell(row, 'startTime');
     var when = PDC.parseStartTime(rawStart, date1904);
     var problems = [];
-    var idCell = identifierText(cell(row, 'id'), 'Id');
+    var idCell = identifierText(cell(row, 'id'), 'mainbet_id');
     var id = idCell.text;
-    if (!id) problems.push('Missing BCM ID');
+    if (!id) problems.push('Missing mainbet_id');
     else if (idCell.issue) problems.push(idCell.issue);
     if (clean(rawStart) === '' && typeof rawStart !== 'number') problems.push('Missing start_time');
     else if (!when.ok) problems.push('start_time is not a valid DD/MM/YYYY date');
@@ -604,14 +718,15 @@ PDC.parseWorkbook = function (wb) {
       sport: clean(cell(row, 'sport')),
       originalRegion: clean(cell(row, 'region')),
       originalCompetition: clean(cell(row, 'competition')),
-      region: applyAlias(INPUT_COUNTRY_ALIASES, cell(row, 'region')),
-      competition: applyAlias(INPUT_COMPETITION_ALIASES, cell(row, 'competition')),
+      region: applyAlias('country', cell(row, 'region')),
+      competition: applyCompetitionAlias(cell(row, 'competition'), [applyAlias('country', cell(row, 'region')), cell(row, 'region')]),
       eventName: clean(cell(row, 'eventName')),
       feedId: feedId,
       mappedFeedEvent: clean(cell(row, 'mappedFeedEvent')),
       bcmEventName: clean(cell(row, 'bcmEventName')),
       provider: provider,
       status: PDC.STATUS_PENDING,
+      parseIssue: problems.join('; '),
       issue: problems.join('; ')
     });
   }
@@ -641,11 +756,13 @@ function flagRepeatedIds(records) {
     observe(feedIds, r.feedId, signature);
   });
   records.forEach(function (r) {
+    // Start from the file's own problems so this can be run again after a name conversion changes.
+    r.issue = r.parseIssue != null ? r.parseIssue : r.issue;
     function warn(group, label) {
       if (!group || group.count === 1) return;
       r.issue += (r.issue ? '; ' : '') + (group.conflict ? 'Conflicting ' : 'Duplicate ') + label + ' (' + group.count + ' rows)';
     }
-    warn(bcmIds.get(r.id), 'BCM ID');
+    warn(bcmIds.get(r.id), 'mainbet_id');
     warn(feedIds.get(r.feedId), 'Feed_id');
   });
 }
@@ -678,20 +795,256 @@ function sportKey(v) {
 }
 // League Mapper "not mapped" value: blank or N/A (same rule as isNA() in index.html).
 function isNA(v) { var s = clean(v).toUpperCase(); return s === '' || s === 'N/A' || s === 'NA'; }
-// Built-in input conversions, applied to the uploaded file's values before any lookup.
-// Whole-value match, case and spacing ignored. Add further pairs here.
-var INPUT_COMPETITION_ALIASES = {
-  'euroleague - men': 'Euroleague Men',
-  'ncaa philippines': 'Philipinnes NCAA'
-};
-var INPUT_COUNTRY_ALIASES = {
-  'georgia': 'Georgien'
-};
-function applyAlias(map, v) {
-  var s = clean(v);
-  var to = Object.prototype.hasOwnProperty.call(map, nameKey(s)) ? map[nameKey(s)] : null;
-  return to === null ? s : to;
+/* =====================================================================
+   Name conversions: old name in the Clone Report -> name used in League Mapper.
+   Input only. They are applied to the file's league and country values before any lookup.
+   Whole-value match, case and spacing ignored. They live in this browser's local storage
+   (never in Supabase) and never change the canonical leagues or teams.
+   ===================================================================== */
+var ALIAS_STORAGE_KEY = 'pdc_name_conversions_v2';
+var LEGACY_ALIAS_STORAGE_KEY = 'pdc_name_conversions_v1';
+var ALIAS_TYPES = { competition: 'League', country: 'Country', team: 'Same team' };
+// Used only when the team file (pdc-name-conversions.js) did not load.
+var DEFAULT_ALIASES = [
+  { type: 'competition', from: 'EuroLeague - Men', to: 'Euroleague Men' },
+  { type: 'competition', from: 'NCAA Philippines', to: 'Philipinnes NCAA' },
+  { type: 'country', from: 'Georgia', to: 'Georgien' }
+];
+var TEAM_FILE_NAME = 'pdc-name-conversions.js';
+var TEAM_FILE_HEADER = '/* Priority Datafeed Check: team name conversions and same-team pairs.\n' +
+  '   Everyone who opens the page uses this list. It holds names only, never keys or passwords.\n' +
+  '   To change it: open Name conversions, make the changes, click "Export for team",\n' +
+  '   then upload the downloaded file to GitHub in place of this one. */\n';
+/* Three layers, combined into aliasList:
+   - teamAliases: the shared list from pdc-name-conversions.js (same for everyone);
+   - personalAliases: added or changed on this computer and not yet in the team file;
+   - hiddenTeamKeys: team entries removed on this computer (removed for everyone once the
+     exported team file is uploaded). */
+var teamAliases = [], personalAliases = [], hiddenTeamKeys = [], aliasList = [];
+var aliasMaps = { competition: {}, country: {}, team: {} };
+function makeAliasEntry(type, from, to, country, league) {
+  var e = { type: type, from: from, to: to };
+  if (type === 'competition' || type === 'team') e.country = country || '';
+  if (type === 'team') e.league = league || '';
+  return e;
 }
+function copyEntry(e) { return makeAliasEntry(e.type, e.from, e.to, e.country, e.league); }
+// Country + league + the two names, in either order (a pair means "the same team").
+function pairKey(country, league, a, b) {
+  var x = nameKey(a), y = nameKey(b);
+  return nameKey(country) + '\u0001' + nameKey(league) + '\u0001' + (x < y ? x + '\u0001' + y : y + '\u0001' + x);
+}
+// A league conversion is identified by country + old league name, a country conversion by its old
+// name, and a same-team pair by country + league + the two names.
+function aliasKeyOf(e) {
+  if (e.type === 'team') return 'team|' + pairKey(e.country, e.league, e.from, e.to);
+  return e.type + '|' + (e.type === 'competition' ? nameKey(e.country || '') : '') + '|' + nameKey(e.from);
+}
+function sanitizeAliases(list) {
+  var out = [], seen = {};
+  (Array.isArray(list) ? list : []).forEach(function (e) {
+    if (!e || !ALIAS_TYPES[e.type]) return;
+    var scoped = e.type === 'competition' || e.type === 'team';
+    var from = clean(e.from), to = clean(e.to);
+    var country = scoped ? clean(e.country) : '', league = e.type === 'team' ? clean(e.league) : '';
+    if (!from || !to || from.length > 200 || to.length > 200 || country.length > 200 || league.length > 200 || nameKey(from) === nameKey(to)) return;
+    if (e.type === 'team' && (!country || !league)) return;
+    var entry = makeAliasEntry(e.type, from, to, country, league), k = aliasKeyOf(entry);
+    if (Object.prototype.hasOwnProperty.call(seen, k)) out[seen[k]] = entry;
+    else { seen[k] = out.length; out.push(entry); }
+  });
+  return out;
+}
+function rebuildAliasMaps() {
+  aliasMaps = { competition: {}, country: {}, team: {} };
+  aliasList.forEach(function (e) {
+    if (e.type === 'team') { aliasMaps.team[pairKey(e.country, e.league, e.from, e.to)] = true; return; }
+    var key = e.type === 'competition' ? nameKey(e.country) + '\u0001' + nameKey(e.from) : nameKey(e.from);
+    aliasMaps[e.type][key] = e.to;
+  });
+}
+function computeAliasList() {
+  var hidden = {}, mine = {};
+  hiddenTeamKeys.forEach(function (k) { hidden[k] = true; });
+  personalAliases.forEach(function (e) { mine[aliasKeyOf(e)] = true; });
+  aliasList = teamAliases.filter(function (e) { var k = aliasKeyOf(e); return !hidden[k] && !mine[k]; }).concat(personalAliases);
+  rebuildAliasMaps();
+}
+function teamEntryFor(key) {
+  for (var i = 0; i < teamAliases.length; i++) if (aliasKeyOf(teamAliases[i]) === key) return teamAliases[i];
+  return null;
+}
+// Same effect as the team entry: a pair (its key already covers both names), or the same new name.
+function sameAsTeam(t, e) { return e.type === 'team' || nameKey(t.to) === nameKey(e.to); }
+// Own entries that the team file now contains are shared, so they are no longer kept separately.
+// Hidden keys for entries that are no longer in the team file are dropped.
+function tidyLayers() {
+  personalAliases = personalAliases.filter(function (e) { var t = teamEntryFor(aliasKeyOf(e)); return !(t && sameAsTeam(t, e)); });
+  hiddenTeamKeys = hiddenTeamKeys.filter(function (k, i, all) { return typeof k === 'string' && all.indexOf(k) === i && !!teamEntryFor(k); });
+}
+function persistAliases() {
+  PDC.aliasSaveFailed = false;
+  try { localStorage.setItem(ALIAS_STORAGE_KEY, JSON.stringify({ personal: personalAliases, hiddenTeam: hiddenTeamKeys })); }
+  catch (err) { PDC.aliasSaveFailed = true; }
+}
+function readStored(key) {
+  try { var s = localStorage.getItem(key); return s === null ? null : JSON.parse(s); } catch (err) { return null; }
+}
+function loadAliases() {
+  var team = window.PDC_TEAM_CONVERSIONS;
+  PDC.teamFileLoaded = Array.isArray(team);
+  teamAliases = sanitizeAliases(PDC.teamFileLoaded ? team : DEFAULT_ALIASES);
+  var stored = readStored(ALIAS_STORAGE_KEY);
+  if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+    personalAliases = sanitizeAliases(stored.personal);
+    hiddenTeamKeys = Array.isArray(stored.hiddenTeam) ? stored.hiddenTeam : [];
+  } else {
+    // Entries saved by the earlier version become this computer's entries; copies of team entries drop out.
+    var legacy = readStored(LEGACY_ALIAS_STORAGE_KEY);
+    personalAliases = sanitizeAliases(Array.isArray(legacy) ? legacy : []);
+    hiddenTeamKeys = [];
+  }
+  tidyLayers();
+  computeAliasList();
+}
+function applyAlias(type, v) {
+  var s = clean(v), map = aliasMaps[type] || {}, k = nameKey(s);
+  return Object.prototype.hasOwnProperty.call(map, k) ? map[k] : s;
+}
+// League lookup uses country + league name. A conversion with a country applies only to that
+// country (as written in the file, or after a country conversion). A conversion with no country
+// applies to every country, and a country-specific one always wins over it.
+function applyCompetitionAlias(competition, countries) {
+  var s = clean(competition), map = aliasMaps.competition, k = nameKey(s), tries = [];
+  (countries || []).forEach(function (c) { var ck = nameKey(c); if (ck) tries.push(ck); });
+  tries.push('');
+  for (var i = 0; i < tries.length; i++) {
+    var key = tries[i] + '\u0001' + k;
+    if (Object.prototype.hasOwnProperty.call(map, key)) return map[key];
+  }
+  return s;
+}
+function putEntry(entry) {
+  var key = aliasKeyOf(entry), updated = aliasList.some(function (e) { return aliasKeyOf(e) === key; });
+  personalAliases = personalAliases.filter(function (e) { return aliasKeyOf(e) !== key; });
+  hiddenTeamKeys = hiddenTeamKeys.filter(function (k) { return k !== key; });
+  var t = teamEntryFor(key);
+  if (!(t && sameAsTeam(t, entry))) personalAliases.push(entry);
+  computeAliasList(); persistAliases();
+  return { ok: true, updated: updated, saved: !PDC.aliasSaveFailed };
+}
+// Returns 'team' when a team entry was removed on this computer, 'personal' for an own entry, false if none.
+function dropEntry(key) {
+  if (!aliasList.some(function (e) { return aliasKeyOf(e) === key; })) return false;
+  personalAliases = personalAliases.filter(function (e) { return aliasKeyOf(e) !== key; });
+  var team = !!teamEntryFor(key);
+  if (team && hiddenTeamKeys.indexOf(key) === -1) hiddenTeamKeys.push(key);
+  computeAliasList(); persistAliases();
+  return team ? 'team' : 'personal';
+}
+PDC.aliasSaveFailed = false;
+PDC.teamFileLoaded = false;
+PDC.getAliases = function () { return aliasList.map(copyEntry); };
+PDC.getAliasLayers = function () {
+  return { team: teamAliases.map(copyEntry), personal: personalAliases.map(copyEntry), hiddenTeam: hiddenTeamKeys.slice(), teamFileLoaded: PDC.teamFileLoaded };
+};
+PDC.setAliasLayers = function (l) {
+  l = l || {};
+  teamAliases = sanitizeAliases(l.team);
+  personalAliases = sanitizeAliases(l.personal);
+  hiddenTeamKeys = Array.isArray(l.hiddenTeam) ? l.hiddenTeam.slice() : [];
+  if (typeof l.teamFileLoaded === 'boolean') PDC.teamFileLoaded = l.teamFileLoaded;
+  tidyLayers(); computeAliasList(); persistAliases();
+};
+// Replace this computer's own entries. The team list is kept.
+PDC.setAliases = function (list) {
+  personalAliases = sanitizeAliases(list); hiddenTeamKeys = [];
+  tidyLayers(); computeAliasList(); persistAliases();
+};
+PDC.reloadAliases = function () { loadAliases(); };
+PDC.aliasSource = function (e) {
+  var k = aliasKeyOf(e);
+  return personalAliases.some(function (p) { return aliasKeyOf(p) === k; }) ? 'personal' : 'team';
+};
+PDC.unsharedCount = function () { return personalAliases.length + hiddenTeamKeys.length; };
+PDC.addAlias = function (type, from, to, country) {
+  from = clean(from); to = clean(to); country = type === 'competition' ? clean(country) : '';
+  if (!ALIAS_TYPES[type] || type === 'team') return { ok: false, error: 'Choose League or Country.' };
+  if (!from || !to) return { ok: false, error: 'Enter both the old name and the new name.' };
+  if (from.length > 200 || to.length > 200 || country.length > 200) return { ok: false, error: 'Names can be at most 200 characters.' };
+  if (nameKey(from) === nameKey(to)) return { ok: false, error: 'The old and new names are the same.' };
+  return putEntry(makeAliasEntry(type, from, to, country));
+};
+PDC.removeAlias = function (type, from, country) {
+  if (type === 'team' || !ALIAS_TYPES[type]) return false;
+  return dropEntry(aliasKeyOf(makeAliasEntry(type, clean(from), '', type === 'competition' ? clean(country) : '')));
+};
+// Same team under two BCM names (BCM has a duplicate). Scoped by country + league, as named in
+// League Mapper, and the order of the two names does not matter.
+PDC.addTeamPair = function (country, league, a, b) {
+  country = clean(country); league = clean(league); a = clean(a); b = clean(b);
+  if (!country || !league) return { ok: false, error: 'Enter the country and the league, as they are in League Mapper.' };
+  if (!a || !b) return { ok: false, error: 'Enter both BCM team names.' };
+  if (country.length > 200 || league.length > 200 || a.length > 200 || b.length > 200) return { ok: false, error: 'Names can be at most 200 characters.' };
+  if (nameKey(a) === nameKey(b)) return { ok: false, error: 'The two team names are the same.' };
+  return putEntry(makeAliasEntry('team', a, b, country, league));
+};
+PDC.removeTeamPair = function (country, league, a, b) {
+  return dropEntry(aliasKeyOf(makeAliasEntry('team', clean(a), clean(b), clean(country), clean(league))));
+};
+PDC.sameTeam = function (country, league, a, b) {
+  if (nameKey(a) === nameKey(b)) return true;
+  return Object.prototype.hasOwnProperty.call(aliasMaps.team, pairKey(country, league, a, b));
+};
+// The full active list as a team file (team entries plus this computer's changes), sorted so
+// that successive versions are easy to compare on GitHub.
+PDC.teamFileText = function () {
+  var order = { country: 0, competition: 1, team: 2 };
+  var list = aliasList.map(copyEntry).sort(function (a, b) {
+    return order[a.type] - order[b.type] || (a.country || '').localeCompare(b.country || '') ||
+      (a.league || '').localeCompare(b.league || '') || a.from.localeCompare(b.from) || a.to.localeCompare(b.to);
+  });
+  var json = JSON.stringify(list, null, 2).replace(/[\u2028\u2029]/g, function (c) { return '\\u' + c.charCodeAt(0).toString(16); });
+  return TEAM_FILE_HEADER + 'window.PDC_TEAM_CONVERSIONS = ' + json + ';\n';
+};
+PDC.downloadTeamFile = function () {
+  var url = URL.createObjectURL(new Blob([PDC.teamFileText()], { type: 'text/javascript;charset=utf-8' }));
+  var link = document.createElement('a');
+  link.href = url; link.download = TEAM_FILE_NAME;
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+};
+loadAliases();
+
+/* =====================================================================
+   Feed name for copying. Betradar (Sportradar) feed names arrive in UPPER CASE; they are
+   converted to proper case. BetGenius names, and any name that already has lower case
+   letters, are copied exactly as they are.
+   Short club prefixes (FC, BC, HC, KK ...) and a few known acronyms stay upper case.
+   ===================================================================== */
+var KEEP_UPPER = { AEK: 1, ASVEL: 1, BBC: 1, CSKA: 1, CSM: 1, FMP: 1, III: 1, JDA: 1, KAC: 1, MZT: 1, PAOK: 1, SIG: 1, UNICS: 1, VEF: 1 };
+var SMALL_WORDS = { de: 1, del: 1, della: 1, di: 1, da: 1, dos: 1, du: 1, des: 1, la: 1, le: 1, of: 1, the: 1, and: 1, van: 1, von: 1, der: 1, den: 1 };
+var FIXED_WORDS = { st: 'St', al: 'Al', el: 'El' };
+PDC.properCase = function (name) {
+  return clean(name).split(' ').map(function (w, i) {
+    var letters = w.replace(/[^\p{L}]/gu, '');
+    if (!letters) return w;
+    var low = letters.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(FIXED_WORDS, low)) return w.replace(/\p{L}+/u, FIXED_WORDS[low]);
+    if (letters === w && Object.prototype.hasOwnProperty.call(SMALL_WORDS, low)) {
+      return i === 0 ? low.charAt(0).toUpperCase() + low.slice(1) : low;
+    }
+    if (letters.length <= 2 || KEEP_UPPER[letters.toUpperCase()]) return w;
+    return w.toLowerCase()
+      .replace(/(^|[^\p{L}\p{N}])(\p{L})/gu, function (m, a, b) { return a + b.toUpperCase(); })
+      .replace(/(['\u2019])S\b/g, '$1s');
+  }).join(' ');
+};
+PDC.feedNameForCopy = function (provider, name) {
+  var n = clean(name);
+  if (provider === PDC.PROVIDER_SR && /\p{L}/u.test(n) && n === n.toUpperCase()) return PDC.properCase(n);
+  return n;
+};
 function leagueKeyOf(sport, country, competition) {
   return sportKey(sport) + '\u0001' + nameKey(country) + '\u0001' + nameKey(competition);
 }
@@ -737,7 +1090,27 @@ PDC.buildIndex = function (leagues, teams) {
       m.get(pk).set(nameKey(bcm), bcm);
     });
   });
-  return { leagueIdx: leagueIdx, teamIdx: teamIdx, leagueCount: (leagues || []).length, teamCount: (teams || []).length };
+  // sport + provider + provider league name (betradar / betgenius column) -> [league rows]
+  var providerLeagueIdx = new Map();
+  (leagues || []).forEach(function (l) {
+    if (!l) return;
+    [['sr', l.betradar], ['bg', l.betgenius]].forEach(function (p) {
+      if (isNA(p[1])) return;
+      var k = sportKey(l.sport) + '\u0001' + p[0] + '\u0001' + nameKey(p[1]);
+      if (!providerLeagueIdx.has(k)) providerLeagueIdx.set(k, []);
+      providerLeagueIdx.get(k).push(l);
+    });
+  });
+  // sport + country -> [{ key, name }] (each BCM league once)
+  var countryLeagues = new Map();
+  (leagues || []).forEach(function (l) {
+    if (!l) return;
+    var ck = sportKey(l.sport) + '\u0001' + nameKey(l.country), key = leagueKeyOf(l.sport, l.country, l.bcm_competition);
+    if (!countryLeagues.has(ck)) countryLeagues.set(ck, []);
+    var list = countryLeagues.get(ck);
+    if (!list.some(function (x) { return x.key === key; })) list.push({ key: key, name: clean(l.bcm_competition) });
+  });
+  return { leagueIdx: leagueIdx, teamIdx: teamIdx, providerLeagueIdx: providerLeagueIdx, countryLeagues: countryLeagues, leagueCount: (leagues || []).length, teamCount: (teams || []).length };
 };
 
 PDC.setMappings = function (leagues, teams, source) {
@@ -755,6 +1128,31 @@ function resolveTeam(leagueTeams, providerCode, providerTeam) {
   return { status: 'mapped', bcm: Array.from(hit.values())[0] };
 }
 
+/* Provider league check (needs the Day Checks file). League Mapper links each BCM league to the
+   provider's own league name (betradar / betgenius). If that provider league belongs to a different
+   BCM league, the event was created under the wrong league. Only League Mapper leagues in the
+   event's country (BCM side or provider side) are considered, so a provider league name that only
+   exists in another country never produces a claim.
+   Returns { status: 'none' | 'ok' | 'wrong' | 'unmapped' | 'ambiguous', expected: [BCM league names] }. */
+PDC.checkProviderLeague = function (rec, code, index) {
+  var name = clean(rec.providerLeague);
+  if (!name || !index || !index.providerLeagueIdx) return { status: 'none', expected: [] };
+  var all = index.providerLeagueIdx.get(sportKey(rec.sport) + '\u0001' + code + '\u0001' + nameKey(name)) || [];
+  var countries = {};
+  [rec.region, rec.originalRegion, rec.dayRegion, applyAlias('country', rec.dayRegion)].forEach(function (c) {
+    var k = nameKey(c); if (k) countries[k] = true;
+  });
+  var pool = all.filter(function (l) { return countries[nameKey(l.country)]; });
+  if (!pool.length) return { status: 'unmapped', expected: [] };
+  var lk = leagueKeyOf(rec.sport, rec.region, rec.competition);
+  if (pool.some(function (l) { return leagueKeyOf(l.sport, l.country, l.bcm_competition) === lk; })) return { status: 'ok', expected: [] };
+  var seen = {}, expected = [], expectedKeys = [];
+  pool.forEach(function (l) {
+    var k = leagueKeyOf(l.sport, l.country, l.bcm_competition);
+    if (!seen[k]) { seen[k] = true; expected.push(clean(l.bcm_competition)); expectedKeys.push(k); }
+  });
+  return { status: expected.length === 1 ? 'wrong' : 'ambiguous', expected: expected, expectedKeys: expectedKeys };
+};
 /* Verify one record against the index. Pure: returns { result, issue, details }.
    details.unmappedTeams lists provider team names that need a mapping (for the next step). */
 PDC.verifyRecord = function (rec, index) {
@@ -788,9 +1186,20 @@ PDC.verifyRecord = function (rec, index) {
   var lk = leagueKeyOf(rec.sport, rec.region, rec.competition);
   var leagues = index.leagueIdx.get(lk) || [];
   var where = rec.region + ' / ' + rec.competition + ' (' + rec.sport + ')';
+  // 4a. Provider league (Day Checks file): was the event created under the right BCM league?
+  var lc = PDC.checkProviderLeague(rec, code, index), leagueNotes = [], wrongLeague = '';
+  var provLeague = provider + ' league "' + clean(rec.providerLeague) + '"';
+  out.details.leagueCheck = lc.status;
+  if (lc.status === 'wrong') {
+    wrongLeague = 'Wrong League: this match should be created under "' + lc.expected[0] + '", not "' + rec.competition + '" (' + provLeague + ' is "' + lc.expected[0] + '" in League Mapper)';
+  } else if (lc.status === 'ambiguous') {
+    leagueNotes.push('League check: ' + provLeague + ' is linked to several League Mapper leagues (' + lc.expected.join(', ') + ')');
+  } else if (lc.status === 'unmapped') {
+    leagueNotes.push('League check: ' + provLeague + ' is not linked to any League Mapper league in ' + rec.region);
+  }
   if (!leagues.length) {
-    out.result = R.HIGH;
-    out.issue = 'League Not Found: no League Mapper league for ' + where;
+    out.result = wrongLeague ? R.CRITICAL : R.HIGH;
+    out.issue = [wrongLeague, 'League Not Found: no League Mapper league for ' + where].filter(Boolean).concat(leagueNotes).join('; ');
     return out;
   }
   if (leagues.length > 1) return review('Ambiguous league: ' + leagues.length + ' League Mapper leagues match ' + where);
@@ -803,23 +1212,28 @@ PDC.verifyRecord = function (rec, index) {
   ];
   sides.forEach(function (s) { s.res = resolveTeam(lt, code, s.prov); });
 
-  var bcmHomeK = nameKey(be.home), bcmAwayK = nameKey(be.away);
-  var critical = [], high = [], reviewNotes = [];
+  var critical = [], high = [], reviewNotes = [], accepted = [];
+  // Same BCM team: identical name, or two names listed as the same team for this country + league.
+  function sameTeam(a, b) {
+    if (nameKey(a) === nameKey(b)) return true;
+    if (!PDC.sameTeam(rec.region, rec.competition, a, b)) return false;
+    var note = 'Accepted as the same team: "' + a + '" and "' + b + '"';
+    if (accepted.indexOf(note) === -1) accepted.push(note);
+    return true;
+  }
   var mapped = sides.filter(function (s) { return s.res.status === 'mapped'; });
-
-  if (mapped.length === 2 && nameKey(mapped[0].res.bcm) === nameKey(mapped[1].res.bcm)) {
+  if (mapped.length === 2 && sameTeam(mapped[0].res.bcm, mapped[1].res.bcm)) {
     return review('Both provider teams resolve to the same BCM team "' + mapped[0].res.bcm + '"');
   }
-  if (bcmHomeK === bcmAwayK) return review('BCM event has the same team on both sides');
+  if (sameTeam(be.home, be.away)) return review('BCM event has the same team on both sides');
 
   var reversed = 0, same = 0;
   sides.forEach(function (s) {
     if (s.res.status === 'mapped') {
-      var k = nameKey(s.res.bcm);
-      var ownK = s.side === 'home' ? bcmHomeK : bcmAwayK;
-      var otherK = s.side === 'home' ? bcmAwayK : bcmHomeK;
-      if (k === ownK) { same++; }
-      else if (k === otherK) { reversed++; }
+      var ownName = s.side === 'home' ? be.home : be.away;
+      var otherName = s.side === 'home' ? be.away : be.home;
+      if (sameTeam(s.res.bcm, ownName)) { same++; }
+      else if (sameTeam(s.res.bcm, otherName)) { reversed++; }
       else {
         critical.push('Team Mismatch: ' + provider + ' ' + s.side + ' team "' + s.prov + '" is mapped to BCM team "' +
           s.res.bcm + '", but the BCM event has "' + s.bcmEvent + '"');
@@ -834,7 +1248,7 @@ PDC.verifyRecord = function (rec, index) {
     }
   });
   if (reversed === 1) {
-    var wrong = mapped.find(function (s) { return nameKey(s.res.bcm) === (s.side === 'home' ? bcmAwayK : bcmHomeK); });
+    var wrong = mapped.find(function (s) { return sameTeam(s.res.bcm, s.side === 'home' ? be.away : be.home); });
     critical.unshift('Team Mismatch: ' + provider + ' ' + wrong.side + ' team "' + wrong.prov +
       '" maps to the opposite BCM side ("' + wrong.res.bcm + '")');
   } else if (reversed === 2) {
@@ -842,13 +1256,42 @@ PDC.verifyRecord = function (rec, index) {
       (sides[0].res.bcm || '?') + ' - ' + (sides[1].res.bcm || '?') + '", BCM event is "' + rec.bcmEventName + '"');
   }
 
+  // 5a. Wrong league from the teams (works without the Day Checks file): a team is missing in this
+  //     league, but BOTH provider teams are mapped, to the BCM event's own teams, under exactly one
+  //     other league of the same country. When the teams are found in the right league, they are not
+  //     reported as missing, because they only need the event moved.
+  var unresolved = sides.filter(function (s) { return s.res.status === 'unmapped'; });
+  var target = null;
+  if (lc.status === 'wrong') target = { key: lc.expectedKeys[0], name: lc.expected[0] };
+  else if (unresolved.length && lc.status !== 'ok' && index.countryLeagues) {
+    var hits = (index.countryLeagues.get(sportKey(rec.sport) + '\u0001' + nameKey(rec.region)) || []).filter(function (l) {
+      if (l.key === lk) return false;
+      var other = index.teamIdx.get(l.key);
+      return sides.every(function (s) { var r = resolveTeam(other, code, s.prov); return r.status === 'mapped' && sameTeam(r.bcm, s.bcmEvent); });
+    });
+    if (hits.length === 1) {
+      target = hits[0];
+      wrongLeague = 'Wrong League: this match should be created under "' + target.name + '", not "' + rec.competition +
+        '" (both ' + provider + ' teams are mapped under "' + target.name + '" in League Mapper)';
+    } else if (hits.length > 1) {
+      leagueNotes.push('League check: both ' + provider + ' teams are mapped under several other leagues (' + hits.map(function (x) { return x.name; }).join(', ') + ')');
+    }
+  }
+  if (target && unresolved.length) {
+    var there = index.teamIdx.get(target.key);
+    if (unresolved.every(function (s) { return resolveTeam(there, code, s.prov).status === 'mapped'; })) {
+      high = high.filter(function (m) { return m.indexOf('Unmapped Team:') !== 0; });
+      out.details.unmappedTeams = [];
+    }
+  }
+  if (wrongLeague) critical.unshift(wrongLeague);
   // 6. Overall result: Critical > High > Needs Review > Correct. All findings are listed.
   if (critical.length) out.result = R.CRITICAL;
   else if (high.length) out.result = R.HIGH;
   else if (reviewNotes.length) out.result = R.REVIEW;
   else if (same === 2) out.result = R.CORRECT;
   else return review('Inconclusive result');
-  out.issue = critical.concat(high, reviewNotes).join('; ');
+  out.issue = (out.result === R.CORRECT ? accepted : critical.concat(high, reviewNotes)).concat(leagueNotes).join('; ');
   return out;
 };
 
@@ -860,6 +1303,7 @@ PDC.verifyAll = function (records, index) {
     r.status = v.result;
     r.resultIssue = v.issue;
     r.unmappedTeams = v.details.unmappedTeams;
+    r.leagueCheck = v.details.leagueCheck || '';
     r.provider = PDC.providerOf(r.feedId);
     counts.total++;
     counts[v.result] = (counts[v.result] || 0) + 1;
@@ -1045,6 +1489,158 @@ PDC.setMessage = function (kind, text) {
 };
 
 // Accepts a SheetJS workbook (used by loadFile and by tests). Updates state and the page.
+/* =====================================================================
+   Day Checks (optional): the provider schedule, one row per event, with the provider's own
+   league name. Joined to the clone report by Mainbet_id, with Feed_id as a fallback.
+   Accepted as an Excel file or as rows pasted from Excel (including the header row).
+   The data stays in this page only; nothing is stored or sent anywhere.
+   ===================================================================== */
+PDC.DAY_COLUMNS = { mainbetId: 'Mainbet_id', league: 'League', feedId: 'Feed_id', feed: 'Feed', region: 'Region', sport: 'Sport', event: 'Event' };
+PDC.MAX_DAY_ROWS = 50000;
+PDC.dayChecks = null;
+PDC.parseDayChecks = function (rows) {
+  function fail(msg) { return { ok: false, errors: [msg] }; }
+  rows = Array.isArray(rows) ? rows : [];
+  var want = [headerKey(PDC.DAY_COLUMNS.mainbetId), headerKey(PDC.DAY_COLUMNS.league)], h = -1;
+  for (var i = 0; i < Math.min(rows.length, 20); i++) {
+    var keys = (rows[i] || []).map(headerKey);
+    if (keys.indexOf(want[0]) !== -1 && keys.indexOf(want[1]) !== -1) { h = i; break; }
+  }
+  if (h < 0) return fail('The Day Checks data needs its header row, with the columns ' + PDC.DAY_COLUMNS.mainbetId + ' and ' + PDC.DAY_COLUMNS.league + '. Copy the header row together with the data.');
+  if (rows.length - h - 1 > PDC.MAX_DAY_ROWS) return fail('The Day Checks data has more than ' + PDC.MAX_DAY_ROWS + ' rows.');
+  var header = rows[h].map(headerKey), pos = {};
+  Object.keys(PDC.DAY_COLUMNS).forEach(function (k) { var c = header.indexOf(headerKey(PDC.DAY_COLUMNS[k])); if (c !== -1) pos[k] = c; });
+  function cell(row, k) { return pos[k] === undefined ? '' : row[pos[k]]; }
+  var byId = new Map(), byFeed = new Map(), count = 0, conflicts = 0, skipped = 0;
+  for (var r = h + 1; r < rows.length; r++) {
+    var row = rows[r] || [];
+    var id = identifierText(cell(row, 'mainbetId'), 'Mainbet_id').text;
+    var feedId = identifierText(cell(row, 'feedId'), 'Feed_id').text;
+    var league = clean(cell(row, 'league'));
+    if (!league || (!id && !feedId)) {
+      if (row.some(function (v) { return clean(v) !== ''; })) skipped++;
+      continue;
+    }
+    count++;
+    var entry = { league: league, region: clean(cell(row, 'region')), feed: clean(cell(row, 'feed')),
+                  sport: clean(cell(row, 'sport')), event: clean(cell(row, 'event')), mainbetId: id, feedId: feedId };
+    [[byId, id], [byFeed, feedId]].forEach(function (p) {
+      if (!p[1]) return;
+      var prev = p[0].get(p[1]);
+      if (!prev) p[0].set(p[1], entry);
+      else if (nameKey(prev.league) !== nameKey(league) && !prev.conflict) { prev.conflict = true; if (p[0] === byId) conflicts++; }
+    });
+  }
+  if (!count) return fail('The Day Checks data has a header row but no events with both a ' + PDC.DAY_COLUMNS.league + ' and a ' + PDC.DAY_COLUMNS.mainbetId + '.');
+  return { ok: true, errors: [], byId: byId, byFeed: byFeed, count: count, conflicts: conflicts, skipped: skipped };
+};
+// Rows pasted from Excel arrive as tab-separated lines.
+PDC.dayRowsFromText = function (text) {
+  return String(text || '').replace(/^\uFEFF/, '').split(/\r\n|\n|\r/).map(function (line) { return line.split('\t'); });
+};
+// The sheet with the header row is used; the Day Checks export names it "Results". The area read
+// is bounded, so a stray formatted cell far away cannot make the page read millions of cells.
+PDC.dayRowsFromWorkbook = function (wb) {
+  if (!wb || !Array.isArray(wb.SheetNames) || !wb.SheetNames.length) throw new Error('The file could not be read as an Excel workbook.');
+  var names = wb.SheetNames.slice().sort(function (a, b) { return (headerKey(b) === 'results') - (headerKey(a) === 'results'); });
+  var first = null;
+  for (var i = 0; i < names.length; i++) {
+    var ws = wb.Sheets[names[i]];
+    if (!ws || !ws['!ref']) continue;
+    var range = XLSX.utils.decode_range(ws['!ref']);
+    range.e.r = Math.min(range.e.r, range.s.r + PDC.MAX_DAY_ROWS + 20);
+    range.e.c = Math.min(range.e.c, range.s.c + 60);
+    var rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '', blankrows: false, range: range });
+    if (!first) first = rows;
+    if (PDC.parseDayChecks(rows).ok) return rows;
+  }
+  return first || [];
+};
+PDC.loadDayChecksFile = function (file) {
+  if (!file) return Promise.resolve(null);
+  return new Promise(function (resolve) {
+    if (file.size > PDC.MAX_FILE_BYTES) { resolve({ ok: false, errors: ['The Day Checks file is larger than 30 MB.'] }); return; }
+    if (typeof XLSX === 'undefined') { resolve({ ok: false, errors: ['The Excel library (vendor/xlsx-0.20.3.full.min.js) did not load.'] }); return; }
+    var reader = new FileReader();
+    reader.onload = function () {
+      var res;
+      try { res = PDC.parseDayChecks(PDC.dayRowsFromWorkbook(XLSX.read(new Uint8Array(reader.result), { type: 'array' }))); }
+      catch (err) { res = { ok: false, errors: ['The Day Checks file could not be read: ' + ((err && err.message) || String(err))] }; }
+      resolve(res);
+    };
+    reader.onerror = function () { resolve({ ok: false, errors: ['The Day Checks file could not be read.'] }); };
+    reader.readAsArrayBuffer(file);
+  });
+};
+function dayEntryFor(r) {
+  var d = PDC.dayChecks;
+  if (!d) return null;
+  return (r.id && d.byId.get(r.id)) || (r.feedId && d.byFeed.get(r.feedId)) || null;
+}
+function applyDayChecks(records) {
+  var matched = 0;
+  (records || []).forEach(function (r) {
+    var e = dayEntryFor(r);
+    if (e && e.conflict) e = null;   // two different leagues for one event: not used
+    r.providerLeague = e ? e.league : '';
+    r.dayRegion = e ? e.region : '';
+    if (e) matched++;
+  });
+  if (PDC.dayChecks) PDC.dayChecks.matched = matched;
+  return matched;
+}
+// Load (or clear, with null) the Day Checks. The loaded report takes them at once and, if it had
+// been checked, is checked again with the mappings already loaded.
+PDC.setDayChecks = function (res, source) {
+  PDC.dayChecks = res && res.ok ? { byId: res.byId, byFeed: res.byFeed, count: res.count, conflicts: res.conflicts,
+                                    skipped: res.skipped, source: source || '', matched: 0 } : null;
+  return PDC.reapplyAliases();
+};
+function dayInfoText() {
+  var d = PDC.dayChecks;
+  if (!d) return '';
+  var text = 'Day checks: ' + d.count + ' event' + (d.count === 1 ? '' : 's') + (d.source ? ' (' + d.source + ')' : '');
+  if (PDC.loaded) text += ', matched to ' + d.matched + ' clone record' + (d.matched === 1 ? '' : 's');
+  return text;
+}
+PDC.bindDayChecks = function () {
+  var box = document.getElementById('pdc-daycheck');
+  if (!box || box._bound) return;
+  box._bound = true;
+  function el(id) { return document.getElementById(id); }
+  function say(kind, text) { var m = el('pdc-day-msg'); m.textContent = text || ''; m.className = 'msg' + (text ? ' show ' + kind : ''); }
+  function use(res, source) {
+    if (!res || !res.ok) { say('error', 'Day checks not loaded. ' + ((res && res.errors) || []).join(' ')); return Promise.resolve(res); }
+    var wasChecked = PDC.checked;
+    return Promise.resolve(PDC.setDayChecks(res, source)).then(function () {
+      var d = PDC.dayChecks, text = 'Loaded ' + d.count + ' event' + (d.count === 1 ? '' : 's') + '.';
+      if (PDC.loaded) text += ' ' + d.matched + ' of ' + PDC.records.length + ' clone report records matched by mainbet_id or Feed_id.';
+      if (wasChecked) text += ' The report was checked again.';
+      if (d.conflicts) text += ' ' + d.conflicts + ' Mainbet_id' + (d.conflicts === 1 ? ' has' : 's have') + ' two different leagues and ' + (d.conflicts === 1 ? 'is' : 'are') + ' not used.';
+      if (d.skipped) text += ' ' + d.skipped + ' row' + (d.skipped === 1 ? '' : 's') + ' without a League or an id ' + (d.skipped === 1 ? 'was' : 'were') + ' skipped.';
+      say('info', text);
+      return res;
+    });
+  }
+  PDC.dayDrop = function (f) { return PDC.loadDayChecksFile(f).then(function (res) { return use(res, f.name); }); };
+  el('pdc-day-file').addEventListener('change', function (e) {
+    var f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (f) PDC.dayDrop(f);
+  });
+  el('pdc-day-use').addEventListener('click', function () {
+    var text = el('pdc-day-paste').value;
+    if (!clean(text)) { say('error', 'Paste the Day Checks rows first, including the header row.'); return; }
+    use(PDC.parseDayChecks(PDC.dayRowsFromText(text)), 'pasted rows');
+  });
+  el('pdc-day-clear').addEventListener('click', function () {
+    var wasChecked = PDC.checked;
+    el('pdc-day-paste').value = '';
+    Promise.resolve(PDC.setDayChecks(null)).then(function () {
+      say('info', 'Day checks cleared.' + (wasChecked ? ' The report was checked again.' : ''));
+    });
+  });
+};
 PDC.acceptWorkbook = function (wb, fileName) {
   ++lifecycleVersion;
   PDC.checking = false;
@@ -1056,6 +1652,7 @@ PDC.acceptWorkbook = function (wb, fileName) {
     PDC.setMessage('error', 'This file was not accepted.\n' + res.errors.join('\n'));
   } else {
     PDC.records = res.records; PDC.skippedEmpty = res.skippedEmpty; PDC.loaded = true;
+    applyDayChecks(PDC.records);
     var extra = [];
     if (res.skippedEmpty) extra.push(res.skippedEmpty + ' empty row' + (res.skippedEmpty === 1 ? '' : 's') + ' skipped');
     var withIssues = res.records.filter(function (r) { return r.issue; }).length;
@@ -1114,10 +1711,10 @@ function detailHtml(r) {
   var warn = warningText(r); if (warn) problems.push(warn);
   var list = problems.length ? '<dt>Findings</dt><dd><ul>' + problems.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></dd>' : '';
   var teams = (r.unmappedTeams || []).map(function (u) { return u.providerTeam + ' (' + u.side + ', ' + u.provider + ')'; }).join('; ');
-  return '<dl>' + row('BCM ID', r.id) + row('Feed ID', r.feedId) + row('Sport', r.sport) + row('Event name', r.eventName) +
+  return '<dl>' + row('mainbet_id', r.id) + row('Feed ID', r.feedId) + row('Sport', r.sport) + row('Event name', r.eventName) +
     row('Provider event', r.mappedFeedEvent) + row('BCM event', r.bcmEventName) +
     row('Country (file)', r.originalRegion == null ? r.region : r.originalRegion) + row('Country (lookup)', r.region) +
-    row('Competition (file)', r.originalCompetition == null ? r.competition : r.originalCompetition) + row('Competition (lookup)', r.competition) +
+    row('Competition (file)', r.originalCompetition == null ? r.competition : r.originalCompetition) + row('Competition (lookup)', r.competition) + row('Provider league (day checks)', r.providerLeague) +
     row('Unmapped teams', teams) + list + '</dl>';
 }
 function toggleRow(k) {
@@ -1138,11 +1735,11 @@ function warningText(r) {
 function issueText(r) {
   return [r.resultIssue, r.issue && 'Input: ' + r.issue, warningText(r)].filter(Boolean).join('; ');
 }
-var csvHeaders = ['Source row','Start date','BCM ID','Feed ID','Sport','Original country','Country','Original competition','Competition','Event','Provider event','BCM event','Provider','Result','Issue','Unmapped teams'];
+var csvHeaders = ['Source row','Start date','mainbet_id','Feed ID','Sport','Original country','Country','Original competition','Competition','Event','Provider event','BCM event','Provider','Result','Issue','Unmapped teams','Provider league'];
 function exportFields(r) {
   return [r.rowNumber, r.date, r.id, r.feedId, r.sport, r.originalRegion == null ? r.region : r.originalRegion, r.region,
     r.originalCompetition == null ? r.competition : r.originalCompetition, r.competition, r.eventName, r.mappedFeedEvent, r.bcmEventName,
-    resultProvider(r), r.status, issueText(r), (r.unmappedTeams || []).map(function (u) {return u.provider + ': ' + u.providerTeam + ' (' + u.side + ')';}).join('; ')];
+    resultProvider(r), r.status, issueText(r), (r.unmappedTeams || []).map(function (u) {return u.provider + ': ' + u.providerTeam + ' (' + u.side + ')';}).join('; '), r.providerLeague || ''];
 }
 function filteredRecords() {
   var q = control('search').value.trim().toLowerCase(), severity = control('severity').value, provider = control('provider').value;
@@ -1173,7 +1770,32 @@ function downloadCsv(filtered) {
   document.body.appendChild(link); link.click(); link.remove();
   setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
 }
+// Copy exactly one value. Falls back to a pre-selected box when the browser blocks the clipboard.
+function copyText(value, status) {
+  function manual() {
+    status.textContent = ' Copy blocked. Select and copy: ';
+    var box = document.createElement('input');
+    box.type = 'text'; box.readOnly = true; box.value = value; box.className = 'copy-fallback';
+    box.setAttribute('aria-label', 'Name to copy');
+    status.appendChild(box); box.focus(); box.select();
+  }
+  function fallback() {
+    var ta = document.createElement('textarea'), ok = false;
+    ta.value = value; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;opacity:0;';
+    document.body.appendChild(ta); ta.select();
+    try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+    ta.remove();
+    if (ok) status.textContent = ' Copied.'; else manual();
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(value).then(function () { status.textContent = ' Copied.'; }, fallback);
+  } else fallback();
+}
 function bindResults() {
+  control('tbody').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-copy]');
+    if (b) copyText(b.getAttribute('data-copy'), b.nextElementSibling);
+  });
   function resetPage() { resultPage = 1; PDC.render(); }
   control('search').oninput = resetPage;
   ['severity','provider','sort','size'].forEach(function (k) { control(k).onchange = resetPage; });
@@ -1229,6 +1851,12 @@ PDC.render = function () {
     var input = document.getElementById('pdc-file'); if (input) input.focus();
   };
 
+  var aliasCount = document.getElementById('pdc-aliases-count');
+  if (aliasCount) aliasCount.textContent = String(aliasList.length);
+  var dayText = dayInfoText();
+  ['pdc-day-info', 'pdc-day-summary'].forEach(function (id) {
+    var e = document.getElementById(id); if (e) { e.textContent = dayText; e.hidden = !dayText; }
+  });
   nameEl.textContent = PDC.fileName || 'none selected';
   nameEl.className = PDC.fileName ? '' : 'muted';
   countEl.textContent = PDC.loaded ? String(PDC.records.length) : '\u2013';
@@ -1257,6 +1885,9 @@ PDC.render = function () {
       '<span>Needs Review: <b>' + n('Needs Review') + '</b></span>'
     : '<span>Total records: <b>' + recs.length + '</b></span>' +
       '<span>Pending: <b>' + n(PDC.STATUS_PENDING) + '</b></span>';
+  if (PDC.checked && PDC.dayChecks) {
+    head += '<span>Wrong league: <b>' + recs.filter(function (r) { return r.leagueCheck === 'wrong'; }).length + '</b></span>';
+  }
   summary.innerHTML = head + '<span>Rows with quality warnings: <b>' + withIssues + '</b></span>' +
     (PDC.loaded && PDC.skippedEmpty ? '<span>Empty rows skipped: <b>' + esc(PDC.skippedEmpty) + '</b></span>' : '');
   var chipHtml = '';
@@ -1291,23 +1922,166 @@ PDC.render = function () {
   var html = shown.map(function (r, k) {
     var issue = issueText(r);
     var unmapped = (r.unmappedTeams || []).map(function (u) {
-      return '<div class="unmapped">Unmapped ' + esc(u.provider) + ' team: <b>' + esc(u.providerTeam) + '</b> (' + esc(u.side) + ')</div>';
+      var name = PDC.feedNameForCopy(u.provider, u.providerTeam);
+      return '<div class="unmapped">Unmapped ' + esc(u.provider) + ' team: <b>' + esc(name) + '</b> (' + esc(u.side) + ')' +
+        '<button type="button" class="secondary copy-name" data-copy="' + esc(name) + '" title="Copy &quot;' + esc(name) + '&quot;">Copy name</button>' +
+        '<span class="copy-status" role="status"></span></div>';
     }).join('');
     var cls = 'res-' + String(r.status).toLowerCase().replace(/\s+/g, '-');
     var open = expanded.has(r);
     return '<tr class="' + cls + '" data-k="' + k + '" tabindex="0" aria-expanded="' + open + '" title="Click to ' + (open ? 'hide' : 'show') + ' details">' +
       '<td class="nowrap">' + (r.id ? esc(r.id) : dash) + '</td>' +
-      '<td>' + (esc(aliasLabel(r.originalCompetition, r.competition)) || dash) + '</td>' +
+      '<td>' + (esc(aliasLabel(r.originalCompetition, r.competition)) || dash) + (r.providerLeague ? '<div class="prov-league">Provider: ' + esc(r.providerLeague) + '</div>' : '') + '</td>' +
       '<td>' + (esc(aliasLabel(r.originalRegion, r.region)) || dash) + '</td>' +
       '<td>' + (r.mappedFeedEvent ? esc(r.mappedFeedEvent) : dash) + '</td>' +
       '<td>' + (r.bcmEventName ? esc(r.bcmEventName) : dash) + '</td>' +
       '<td class="nowrap">' + (esc(resultProvider(r)) || dash) + '</td>' +
       '<td class="nowrap"><span class="badge ' + cls + '">' + esc(r.status) + '</span></td>' +
-      '<td class="issue"><div class="clamp">' + esc(issue) + unmapped + '</div></td>' +
+      '<td class="issue"><div class="clamp">' + esc(issue) + '</div>' + unmapped + '</td>' +
       '<td>' + (esc(r.rowNumber) || dash) + '</td><td class="nowrap">' + (esc(r.date) || dash) + '</td></tr>' +
       (open ? '<tr class="detail"><td colspan="10">' + detailHtml(r) + '</td></tr>' : '');
   });
   tbody.innerHTML = html.join('');
+};
+
+/* =====================================================================
+   Name conversions window
+   ===================================================================== */
+PDC.renderAliases = function () {
+  var body = document.getElementById('pdc-alias-body');
+  if (!body) return;
+  var all = PDC.getAliases();
+  function source(e) {
+    return PDC.aliasSource(e) === 'personal' ? '<span class="src-mine">Only me</span>' : '<span class="src-team">Team</span>';
+  }
+  var list = all.filter(function (e) { return e.type !== 'team'; }).sort(function (a, b) {
+    if (a.type !== b.type) return a.type < b.type ? -1 : 1;
+    return (a.country || '').localeCompare(b.country || '') || a.from.localeCompare(b.from);
+  });
+  body.innerHTML = list.length ? list.map(function (e) {
+    var scope = e.type === 'competition' ? (e.country ? esc(e.country) : '<span class="dash">any country</span>') : '<span class="dash">&mdash;</span>';
+    return '<tr><td>' + esc(ALIAS_TYPES[e.type]) + '</td><td>' + scope + '</td><td>' + esc(e.from) + '</td><td>' + esc(e.to) + '</td><td>' + source(e) + '</td>' +
+      '<td><button type="button" class="secondary" data-type="' + esc(e.type) + '" data-from="' + esc(e.from) + '" data-country="' + esc(e.country || '') + '" ' +
+      'aria-label="Remove conversion ' + esc(e.from) + ' to ' + esc(e.to) + (e.country ? ' for ' + esc(e.country) : '') + '">Remove</button></td></tr>';
+  }).join('') : '<tr><td class="empty" colspan="6">No conversions yet.</td></tr>';
+  var teamBody = document.getElementById('pdc-team-body');
+  if (teamBody) {
+    var pairs = all.filter(function (e) { return e.type === 'team'; }).sort(function (a, b) {
+      return a.country.localeCompare(b.country) || a.league.localeCompare(b.league) || a.from.localeCompare(b.from);
+    });
+    teamBody.innerHTML = pairs.length ? pairs.map(function (e) {
+      return '<tr><td>' + esc(e.country) + '</td><td>' + esc(e.league) + '</td><td>' + esc(e.from) + '</td><td>' + esc(e.to) + '</td><td>' + source(e) + '</td>' +
+        '<td><button type="button" class="secondary" data-country="' + esc(e.country) + '" data-league="' + esc(e.league) + '" data-a="' + esc(e.from) + '" data-b="' + esc(e.to) + '" ' +
+        'aria-label="Remove same-team pair ' + esc(e.from) + ' and ' + esc(e.to) + ' in ' + esc(e.league) + '">Remove</button></td></tr>';
+    }).join('') : '<tr><td class="empty" colspan="6">No pairs yet.</td></tr>';
+  }
+  var count = document.getElementById('pdc-aliases-count');
+  if (count) count.textContent = String(all.length);
+  var status = document.getElementById('pdc-share-status');
+  if (status) {
+    var n = PDC.unsharedCount(), parts = [];
+    if (!PDC.teamFileLoaded) parts.push('The team file (' + TEAM_FILE_NAME + ') did not load, so the built-in list is used.');
+    parts.push(n ? n + (n === 1 ? ' change on this computer is' : ' changes on this computer are') +
+      ' not shared yet. Click Export for team and upload the file to GitHub.' : 'Everything here is shared with the team.');
+    status.textContent = parts.join(' ');
+    var bar = document.getElementById('pdc-share-bar');
+    if (bar) bar.classList.toggle('pending', !!n || !PDC.teamFileLoaded);
+  }
+};
+// After a conversion changes, the loaded report takes the new names. A report that had
+// been checked is checked again with the mappings already loaded (no new request).
+PDC.reapplyAliases = function () {
+  if (!PDC.loaded || !PDC.records.length) { applyDayChecks(PDC.records); PDC.render(); return Promise.resolve(null); }
+  PDC.records.forEach(function (r) {
+    r.region = applyAlias('country', r.originalRegion == null ? r.region : r.originalRegion);
+    r.competition = applyCompetitionAlias(r.originalCompetition == null ? r.competition : r.originalCompetition, [r.region, r.originalRegion == null ? r.region : r.originalRegion]);
+  });
+  flagRepeatedIds(PDC.records);
+  applyDayChecks(PDC.records);
+  if (PDC.checked && !PDC.checking && PDC.mappings) return PDC.checkEvents();
+  if (PDC.checked && !PDC.checking) {
+    markPending();
+    PDC.setMessage('info', 'Names changed. Click Check Events to check again.');
+  }
+  PDC.render();
+  return Promise.resolve(null);
+};
+PDC.bindAliasDialog = function () {
+  var dlg = document.getElementById('pdc-aliases');
+  if (!dlg || dlg._bound) return;
+  dlg._bound = true;
+  function el(id) { return document.getElementById(id); }
+  function say(kind, text) { var m = el('pdc-alias-msg'); m.textContent = text || ''; m.className = 'msg' + (text ? ' show ' + kind : ''); }
+  function sayTeam(kind, text) { var m = el('pdc-team-msg'); m.textContent = text || ''; m.className = 'msg' + (text ? ' show ' + kind : ''); }
+  function appliedPair(prefix) {
+    var had = PDC.loaded && PDC.records.length, wasChecked = PDC.checked;
+    PDC.renderAliases();
+    PDC.reapplyAliases();
+    if (!had) return prefix + ' It will be used the next time you check a report.';
+    return prefix + (wasChecked ? ' The loaded report was checked again.' : ' It will be used when you click Check Events.');
+  }
+  function close() { if (typeof dlg.close === 'function') dlg.close(); else dlg.removeAttribute('open'); }
+  function applied(prefix) {
+    var had = PDC.loaded && PDC.records.length, wasChecked = PDC.checked;
+    PDC.renderAliases();
+    PDC.reapplyAliases();
+    if (!had) return prefix + ' It will be used the next time you load a report.';
+    return prefix + (wasChecked ? ' The loaded report was checked again.' : ' The loaded report now uses the new names.');
+  }
+  function syncScope() {
+    var league = el('pdc-alias-type').value === 'competition';
+    el('pdc-alias-country').disabled = !league;
+    if (!league) el('pdc-alias-country').value = '';
+  }
+  el('pdc-alias-type').addEventListener('change', syncScope);
+  el('pdc-aliases-open').addEventListener('click', function () {
+    say('', ''); sayTeam('', '');
+    syncScope();
+    PDC.renderAliases();
+    if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+    el('pdc-alias-from').focus();
+  });
+  el('pdc-aliases-close').addEventListener('click', close);
+  el('pdc-export-team').addEventListener('click', function () {
+    PDC.downloadTeamFile();
+    say('info', 'Downloaded ' + TEAM_FILE_NAME + '. Upload it to GitHub in place of the old file. If your browser added a number to the name, for example "(1)", rename it first. Colleagues see the changes once GitHub Pages has updated and they press Ctrl+F5.');
+  });
+  dlg.addEventListener('click', function (e) { if (e.target === dlg) close(); });
+  el('pdc-alias-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var r = PDC.addAlias(el('pdc-alias-type').value, el('pdc-alias-from').value, el('pdc-alias-to').value, el('pdc-alias-country').value);
+    if (!r.ok) { say('error', r.error); return; }
+    el('pdc-alias-from').value = ''; el('pdc-alias-to').value = '';
+    var text = applied(r.updated ? 'Updated.' : 'Added.');
+    if (!r.saved) text += ' This browser could not save it, so it lasts only until the page is closed.';
+    say('info', text);
+    el('pdc-alias-from').focus();
+  });
+  el('pdc-alias-body').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-type]');
+    if (!b) return;
+    var gone = PDC.removeAlias(b.getAttribute('data-type'), b.getAttribute('data-from'), b.getAttribute('data-country'));
+    say('info', applied(gone === 'team' ? 'Removed on this computer. It is a team entry, so colleagues still have it until you click Export for team and upload the file.' : 'Removed.'));
+    el('pdc-alias-from').focus();
+  });
+  el('pdc-team-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var r = PDC.addTeamPair(el('pdc-team-country').value, el('pdc-team-league').value, el('pdc-team-a').value, el('pdc-team-b').value);
+    if (!r.ok) { sayTeam('error', r.error); return; }
+    el('pdc-team-a').value = ''; el('pdc-team-b').value = '';
+    var text = appliedPair(r.updated ? 'Updated.' : 'Added.');
+    if (!r.saved) text += ' This browser could not save it, so it lasts only until the page is closed.';
+    sayTeam('info', text);
+    el('pdc-team-a').focus();
+  });
+  el('pdc-team-body').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-a]');
+    if (!b) return;
+    var gone = PDC.removeTeamPair(b.getAttribute('data-country'), b.getAttribute('data-league'), b.getAttribute('data-a'), b.getAttribute('data-b'));
+    sayTeam('info', appliedPair(gone === 'team' ? 'Removed on this computer. It is a team entry, so colleagues still have it until you click Export for team and upload the file.' : 'Removed.'));
+    el('pdc-team-a').focus();
+  });
+  PDC.renderAliases();
 };
 
 /* =====================================================================
@@ -1325,7 +2099,7 @@ function markPending() {
   PDC.checked = false;
   PDC.records.forEach(function (r) {
     r.status = PDC.STATUS_PENDING;
-    delete r.resultIssue; delete r.unmappedTeams; delete r.provider;
+    delete r.resultIssue; delete r.unmappedTeams; delete r.provider; delete r.leagueCheck;
   });
 }
 PDC.checkEvents = function () {
@@ -1438,6 +2212,7 @@ PDC.attachAuth = function (auth) {
 // Everything obtained while signed in is dropped on sign-out or loss of access.
 PDC.clearSessionData = function () {
   PDC.mappings = null;
+  PDC.dayChecks = null;
   PDC.reset();
 };
 
@@ -1461,6 +2236,8 @@ PDC.init = function () {
     if (f) PDC.loadFile(f);
   });
   document.getElementById('pdc-check').addEventListener('click', PDC.checkEvents);
+  PDC.bindAliasDialog();
+  PDC.bindDayChecks();
   // Drag and drop an Excel file onto the upload panel (same path as the file picker).
   var drop = document.getElementById('pdc-upload'), depth = 0;
   function hasFile(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') !== -1; }
@@ -1470,7 +2247,10 @@ PDC.init = function () {
   drop.addEventListener('drop', function (e) {
     if (!hasFile(e)) return;
     e.preventDefault(); depth = 0; drop.classList.remove('dragging');
-    var f = e.dataTransfer.files && e.dataTransfer.files[0]; if (f) PDC.loadFile(f);
+    var f = e.dataTransfer.files && e.dataTransfer.files[0];
+    // A file dropped on the Day Checks box is a Day Checks file, not a clone report.
+    if (f && e.target && e.target.closest && e.target.closest('.daycheck') && PDC.dayDrop) PDC.dayDrop(f);
+    else if (f) PDC.loadFile(f);
   });
   // "/" jumps to the results search box.
   document.addEventListener('keydown', function (e) {

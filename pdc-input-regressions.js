@@ -60,12 +60,12 @@ window.registerPdcInputRegressions = function (test, moduleAtRunTime) {
   });
   check('repeated IDs retain all rows and distinguish agreement from conflict', function (p,h,r,parse) {
     var dup = parse([h,r,r]); eq(dup.records.length,2);
-    dup.records.forEach(v => eq(/Duplicate BCM ID.*Duplicate Feed_id/.test(v.issue),true));
+    dup.records.forEach(v => eq(/Duplicate mainbet_id.*Duplicate Feed_id/.test(v.issue),true));
     var other = r.slice(); other[0] = '1';
     var conflict = parse([h,r,other]);
     conflict.records.forEach(v => eq(/^Conflicting Feed_id/.test(v.issue),true));
     other[0] = r[0]; other[7] = 'A - C';
-    parse([h,r,r,other]).records.forEach(v => eq(/Conflicting BCM ID/.test(v.issue),true));
+    parse([h,r,r,other]).records.forEach(v => eq(/Conflicting mainbet_id/.test(v.issue),true));
   });
   check('sport collisions and one-sided reversal cannot claim a match or full swap', function (p,h,r,parse) {
     var rec = parse([h,r]).records[0];
