@@ -160,6 +160,14 @@ button.primary.busy::before{content:"";display:inline-block;width:12px;height:12
 @keyframes pdcspin{to{transform:rotate(360deg);}}
 .kbd{display:inline-block;padding:0 5px;border:1px solid var(--control-border);border-radius:4px;font-size:11px;}
 @media (prefers-reduced-motion:reduce){.chip,#pdc-upload{transition:none;}button.primary.busy::before{animation:none;}}
+.check-mode{display:flex;gap:12px;margin:0 0 16px;padding:0;border:0;flex-wrap:wrap;}
+.check-mode legend{font-weight:700;margin-bottom:6px;}
+.check-mode label{display:flex;align-items:flex-start;gap:6px;max-width:350px;margin:0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-alt);cursor:pointer;}
+.check-mode input{margin-top:3px;accent-color:var(--accent);}
+.check-mode label span{display:block;margin-top:2px;color:var(--text-dim);font-size:12px;font-weight:400;}
+#pdc-upload.pdc-mode-dump>label[for="pdc-file"],#pdc-upload.pdc-mode-dump>input[type=file],#pdc-upload.pdc-mode-dump>.hint,#pdc-upload.pdc-mode-dump>.drop-hint,#pdc-upload.pdc-mode-dump>.file-info,#pdc-upload.pdc-mode-dump>#pdc-message,#pdc-upload.pdc-mode-dump>.actions{display:none;}
+#pdc-upload.pdc-mode-dump>.check-mode{display:flex;}
+#pdc-upload.pdc-mode-dump>.daycheck{display:block;margin-top:0;}
 dialog#pdc-aliases{width:min(760px,calc(100% - 32px));max-height:calc(100vh - 48px);overflow:auto;padding:20px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);color:var(--text);box-shadow:0 12px 32px rgba(0,0,0,.3);}
 dialog#pdc-aliases::backdrop{background:rgba(15,23,42,.5);}
 .dlg-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;}
@@ -226,6 +234,11 @@ dialog#pdc-aliases::backdrop{background:rgba(15,23,42,.5);}
      otherwise only to signed-in users with an ACTIVE profile. -->
 <div id="pdc-main" hidden>
 <section class="panel" id="pdc-upload">
+  <fieldset class="check-mode" id="pdc-check-mode">
+    <legend>Check workflow</legend>
+    <label><input type="radio" name="pdc-mode" value="clone" checked> <b>BCM Clone Report</b><span>Post-creation validation using the Clone Report.</span></label>
+    <label><input type="radio" name="pdc-mode" value="dump"> <b>BCM Dump</b><span>Early league-placement validation using BCM dump and Day Checks.</span></label>
+  </fieldset>
   <label for="pdc-file">BCM Clone Report (Excel)</label>
   <input type="file" id="pdc-file" accept=".xlsx,.xls">
   <div class="hint">Worksheet <code>Cloned_events_details</code>. Dates are read as DD/MM/YYYY and shown exactly as in the file (no timezone change).</div>
@@ -795,6 +808,18 @@ function sportKey(v) {
 }
 // League Mapper "not mapped" value: blank or N/A (same rule as isNA() in index.html).
 function isNA(v) { var s = clean(v).toUpperCase(); return s === '' || s === 'N/A' || s === 'NA'; }
+// League Mapper may list several provider league names for one canonical BCM competition.
+// Use " & " as the explicit alias separator. Commas are deliberately NOT split because
+// they are valid inside league names, for example "NBL1 North, Women".
+function providerLeagueAliases(v) {
+  if (isNA(v)) return [];
+  var seen = {}, out = [];
+  clean(v).split(/\s+&\s+/).forEach(function (name) {
+    name = clean(name); var k = nameKey(name);
+    if (name && !seen[k]) { seen[k] = true; out.push(name); }
+  });
+  return out;
+}
 /* =====================================================================
    Name conversions: old name in the Clone Report -> name used in League Mapper.
    Input only. They are applied to the file's league and country values before any lookup.
@@ -1095,10 +1120,11 @@ PDC.buildIndex = function (leagues, teams) {
   (leagues || []).forEach(function (l) {
     if (!l) return;
     [['sr', l.betradar], ['bg', l.betgenius]].forEach(function (p) {
-      if (isNA(p[1])) return;
-      var k = sportKey(l.sport) + '\u0001' + p[0] + '\u0001' + nameKey(p[1]);
-      if (!providerLeagueIdx.has(k)) providerLeagueIdx.set(k, []);
-      providerLeagueIdx.get(k).push(l);
+      providerLeagueAliases(p[1]).forEach(function (name) {
+        var k = sportKey(l.sport) + '\u0001' + p[0] + '\u0001' + nameKey(name);
+        if (!providerLeagueIdx.has(k)) providerLeagueIdx.set(k, []);
+        providerLeagueIdx.get(k).push(l);
+      });
     });
   });
   // sport + country -> [{ key, name }] (each BCM league once)
@@ -1137,6 +1163,23 @@ function resolveTeam(leagueTeams, providerCode, providerTeam) {
 PDC.checkProviderLeague = function (rec, code, index) {
   var name = clean(rec.providerLeague);
   if (!name || !index || !index.providerLeagueIdx) return { status: 'none', expected: [] };
+  // Shared references cover provider stages and grouped competitions that cannot fit
+  // into one betradar/betgenius value on a canonical League Mapper row.
+  var shared = (Array.isArray(window.PDC_TEAM_CONVERSIONS) ? window.PDC_TEAM_CONVERSIONS : []).filter(function (e) {
+    return e && e.type === 'providerLeague' && sportKey(e.sport) === sportKey(rec.sport) &&
+      nameKey(e.country) === nameKey(rec.dayRegion || rec.region) &&
+      ((code === 'sr' && /sportradar|betradar/i.test(e.provider || '')) || (code === 'bg' && /genius|betgenius/i.test(e.provider || ''))) &&
+      nameKey(e.from) === nameKey(name);
+  });
+  var sharedNames = [], sharedKeys = {}, sharedSeen = {};
+  shared.forEach(function (e) {
+    var n = clean(e.to), k = leagueKeyOf(rec.sport, rec.region, n);
+    if (!sharedSeen[nameKey(n)]) { sharedSeen[nameKey(n)] = true; sharedNames.push(n); sharedKeys[k] = true; }
+  });
+  if (sharedNames.length) {
+    var sameSharedLeague = sharedNames.some(function (n) { return leagueKeyOf(rec.sport, rec.region, n) === leagueKeyOf(rec.sport, rec.region, rec.competition); });
+    return { status: sameSharedLeague ? 'ok' : (sharedNames.length === 1 ? 'wrong' : 'ambiguous'), expected: sameSharedLeague ? [] : sharedNames, expectedKeys: Object.keys(sharedKeys), method: 'Shared Provider League Reference' };
+  }
   var all = index.providerLeagueIdx.get(sportKey(rec.sport) + '\u0001' + code + '\u0001' + nameKey(name)) || [];
   var countries = {};
   [rec.region, rec.originalRegion, rec.dayRegion, applyAlias('country', rec.dayRegion)].forEach(function (c) {
@@ -2315,11 +2358,13 @@ PDC.init = function () {
 PDC.normalizeHeader = normalizeHeader;
 PDC.identifierText = identifierText;
 PDC.nameKey = nameKey;
+PDC.providerLeagueAliases = providerLeagueAliases;
 window.PDC = PDC;
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', PDC.init);
 else PDC.init();
 
 })();
 </script>
+<script src="pdc-bcm-dump.js"></script>
 </body>
 </html>

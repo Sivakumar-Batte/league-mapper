@@ -154,6 +154,15 @@
     var usable=sportMappings.filter(function(m){return m.active!==false&&leagueKey(m.flashscoreLeague)!=="";});
     var byLeague=new Map();
     for(var i=0;i<usable.length;i++){var m=usable[i];var k=leagueKey(m.flashscoreLeague);if(!byLeague.has(k))byLeague.set(k,[]);byLeague.get(k).push(m);}
+    /* Ambiguity gate (MATCHING_INTEGRITY_STANDARD.md): several candidates that point at DIFFERENT
+       priority leagues cannot be resolved automatically. No match is selected; the candidates are
+       returned for review. Duplicates that agree on the priority league are not ambiguous. */
+    function ambiguity(list){
+      var outcomes=new Map();
+      for(var j=0;j<list.length;j++){var ok=leagueKey(list[j].priorityLeague);if(!outcomes.has(ok))outcomes.set(ok,list[j].priorityLeague);}
+      if(outcomes.size<2)return null;
+      return {match:null,ambiguous:true,candidates:list.slice(),reason:"Ambiguous mapping: this Flashscore league maps to several different priority leagues ("+Array.from(outcomes.values()).join(" / ")+"). Needs review; no priority league was selected."};
+    }
     return function matchFixture(fixture){
       var league=leagueKey(fixture.DetectedLeague),country=countryKey(fixture.Country);
       if(!league)return {match:null,reason:"Could not detect a league heading."};
@@ -165,13 +174,21 @@
       }
       // 1) Exact (alias-aware) country + league name.
       var exact=candidates.filter(function(m){return countryKey(m.country)===country;});
-      if(exact.length)return {match:exact[0],all:exact,reason:""};
+      if(exact.length){
+        var amb=ambiguity(exact);
+        if(amb)return amb;
+        return {match:exact[0],all:exact,reason:""};
+      }
       // 2) Controlled broad-region fallback within the same region family.
       if(isBroadRegion(country)){
         var fam=regionFamily(country);
         var broad=candidates.filter(function(m){var mk=countryKey(m.country);return isBroadRegion(mk)&&regionFamily(mk)===fam;});
         var regions=new Set(broad.map(function(m){return countryKey(m.country);}));
-        if(broad.length&&regions.size===1)return {match:broad[0],all:broad,reason:""};
+        if(broad.length&&regions.size===1){
+          var ambB=ambiguity(broad);
+          if(ambB)return ambB;
+          return {match:broad[0],all:broad,reason:""};
+        }
         if(broad.length>1)return {match:null,reason:"Several broad-region mappings share this league name; add a mapping for this exact region."};
         return {match:null,reason:"League name matches a mapping for another region/country ("+[...new Set(candidates.map(function(m){return m.country;}))].join(", ")+"), not "+fixture.Country+"."};
       }
@@ -179,6 +196,10 @@
     };
   }
 
+  /* Phase 4 (F8): identifies the matching rules that classified a collected day. BUMP THIS whenever
+     makeMatcher() or any rule that decides matched / excluded / priority-league labels changes, so days
+     classified under the old rules are flagged for a re-check instead of keeping a confirmed status. */
+  FXE.CLASSIFICATION_VERSION = "2026-12-phase2-ambiguity-gate";
   FXE.REGION_FAMILY = REGION_FAMILY;
   FXE.BROAD_REGIONS = BROAD_REGIONS;
   FXE.isBroadRegion = isBroadRegion;
@@ -231,14 +252,51 @@
     });
     return groups;
   }
-  function evaluateCandidate(fx,w,groups){
+  /* ---------- Phase 3: memoised team relation (performance only) ----------
+     teamRelation(a,b) is a pure function of String(a)/String(b) (null/undefined behave as "").
+     makeRelationMemo() returns a function with IDENTICAL results that caches (1) the per-name
+     derived keys and (2) the per-pair answer. It is created per classifyFixtures() run, so the
+     cache never outlives one comparison and can never serve stale data. The decision steps
+     below mirror teamRelation() line for line; the frozen-reference benchmark proves equality. */
+  function makeRelationMemo(){
+    var info=new Map(),pairs=new Map();
+    function inf(s){
+      var x=info.get(s);if(x)return x;
+      var k=teamKey(s);x={k:k,ns:k.replace(/ /g,""),q:null,core:null,cj:null};info.set(s,x);return x;
+    }
+    function compute(A,B){
+      var ka=A.k,kb=B.k;
+      if(!ka||!kb)return "none";
+      if(ka===kb||A.ns===B.ns)return "exact";
+      if(A.q===null)A.q=qualifierKey(ka);
+      if(B.q===null)B.q=qualifierKey(kb);
+      if(A.q!==B.q)return "none";
+      if(A.core===null){A.core=coreTokens(ka);A.cj=A.core.join(" ");}
+      if(B.core===null){B.core=coreTokens(kb);B.cj=B.core.join(" ");}
+      if(A.cj===B.cj)return "similar";
+      var ca=A.core,cb=B.core;
+      var pair=ca.length<=cb.length?[ca,cb]:[cb,ca];var short=pair[0],long=pair[1];
+      if(short.join("").length>=4&&short.every(function(t){return long.some(function(u){return tokenEq(t,u);});}))return "similar";
+      return "none";
+    }
+    return function(a,b){
+      var sa=a==null?"":String(a),sb=b==null?"":String(b);
+      var row=pairs.get(sa);if(!row){row=new Map();pairs.set(sa,row);}
+      var r=row.get(sb);if(r!==undefined)return r;
+      r=compute(inf(sa),inf(sb));row.set(sb,r);return r;
+    };
+  }
+  /* rel is optional: callers that omit it get the original teamRelation (unchanged public behaviour). */
+  function evaluateCandidate(fx,w,groups,rel){
+    var R=rel||teamRelation;
     var idSame=!!(fx.eid&&w.eid&&fx.eid===w.eid),idDiff=!!(fx.eid&&w.eid&&fx.eid!==w.eid);
     var sportSame=!!fx.sportKey&&fx.sportKey===w.sportKey,dateSame=!!(fx.date&&w.date&&fx.date===w.date);
-    var adjacentDay=!!(fx.date&&w.date&&!dateSame&&(addDaysISO(fx.date,1)===w.date||addDaysISO(fx.date,-1)===w.date));
-    var home=teamRelation(fx.home,w.raw.Home),away=teamRelation(fx.away,w.raw.Away);
+    var next=fx.dateNext!==undefined?fx.dateNext:(fx.date?addDaysISO(fx.date,1):""),prev=fx.datePrev!==undefined?fx.datePrev:(fx.date?addDaysISO(fx.date,-1):"");
+    var adjacentDay=!!(fx.date&&w.date&&!dateSame&&(next===w.date||prev===w.date));
+    var home=R(fx.home,w.raw.Home),away=R(fx.away,w.raw.Away);
     var aligned=home!=="none"&&away!=="none";
     var swapped=false;
-    if(!aligned){swapped=teamRelation(fx.home,w.raw.Away)!=="none"&&teamRelation(fx.away,w.raw.Home)!=="none";}
+    if(!aligned){swapped=R(fx.home,w.raw.Away)!=="none"&&R(fx.away,w.raw.Home)!=="none";}
     var countryEq=!!(fx.country&&w.country&&fx.country===w.country);
     var leagueEq=!!(w.league&&(w.league===fx.league||fx.leagues2.includes(w.league)));
     var timeBoth=!!(fx.time&&w.time),timeSame=timeBoth&&fx.time===w.time;
@@ -292,15 +350,18 @@
     (fixtures||[]).forEach(function(f,i){var p=prepFixture(f,i);
       var k=[p.sportKey,p.date||String(f.Date),p.time||String(f.Time),p.country,p.league,teamKey(f.Home).replace(/ /g,""),teamKey(f.Away).replace(/ /g,""),p.eid].join("|");
       if(seen.has(k)){duplicatesIgnored++;return;}seen.add(k);fxs.push(p);});
+    var rel=makeRelationMemo();   // Phase 3: per-run cache of the pure teamRelation()
     var evals=fxs.map(function(fx){
       var set=new Set();
+      if(fx.date){fx.datePrev=addDaysISO(fx.date,-1);fx.dateNext=addDaysISO(fx.date,1);}
       if(fx.eid&&byId.has(fx.eid))byId.get(fx.eid).forEach(function(w){set.add(w);});
-      if(fx.date){[fx.date,addDaysISO(fx.date,-1),addDaysISO(fx.date,1)].forEach(function(dk){var k=fx.sportKey+"|"+dk;if(bySD.has(k))bySD.get(k).forEach(function(w){set.add(w);});});}
-      var cands=[];set.forEach(function(w){var e=evaluateCandidate(fx,w,groups);if(e)cands.push(e);});
+      if(fx.date){[fx.date,fx.datePrev,fx.dateNext].forEach(function(dk){var k=fx.sportKey+"|"+dk;if(bySD.has(k))bySD.get(k).forEach(function(w){set.add(w);});});}
+      var cands=[];set.forEach(function(w){var e=evaluateCandidate(fx,w,groups,rel);if(e)cands.push(e);});
       cands.sort(function(x,y){return CLS_RANK[x.cls]-CLS_RANK[y.cls]||y.score-x.score||x.w.rowNo-y.w.rowNo;});
       return {fx:fx,cands:cands,result:null};
     });
     var claimed=new Map();   // worked rowNo -> collected fixture index
+    var fxByIdx=new Map();for(var q2=0;q2<fxs.length;q2++)fxByIdx.set(fxs[q2].idx,fxs[q2]);
     ["already","time"].forEach(function(pass){
       for(var i=0;i<evals.length;i++){
         var ev=evals[i];
@@ -317,7 +378,7 @@
         if(!ev.cands.length){out.newMatches.push(f);continue;}
         var top=ev.cands[0];var reasons=top.reasons.slice();
         if(top.cls!=="possible"){
-          var other=fxs.find(function(x){return x.idx===claimed.get(top.w.rowNo);});
+          var other=fxByIdx.get(claimed.get(top.w.rowNo));   // Phase 3: was fxs.find (O(n) per row); idx is unique
           reasons.unshift("Worked row #"+top.w.rowNo+" would also match this fixture, but it is already matched to another collected fixture"+(other?" ("+other.raw.Home+" vs "+other.raw.Away+" "+other.raw.Time+")":""));
         }
         out.possible.push({fixture:f,worked:top.w.raw,rowNo:top.w.rowNo,reason:reasons.join("; "),reasons:reasons,otherRows:ev.cands.slice(1,4).map(function(x){return x.w.rowNo;})});
@@ -337,6 +398,7 @@
   FXE.prepFixture = prepFixture;
   FXE.buildIdGroups = buildIdGroups;
   FXE.evaluateCandidate = evaluateCandidate;
+  FXE.makeRelationMemo = makeRelationMemo;
   FXE.CLS_RANK = CLS_RANK;
   FXE.classifyFixtures = classifyFixtures;
 

@@ -111,6 +111,9 @@ a{color:var(--accent);}
 .tab-btn.active{color:var(--accent);border-bottom-color:var(--accent);font-weight:600;}
 
 .content{flex:1;padding:24px;max-width:1360px;width:100%;margin:0 auto;}
+/* Multi-Sport Fixtures tab: the embedded tool uses the full window width and height. */
+.content.content-wide{max-width:none;padding:8px 12px;}
+.content.content-wide #fixtures-frame{height:calc(100vh - 120px)!important;border-radius:6px!important;}
 .tab-panel{display:none;}
 .tab-panel.active{display:block;animation:fadeIn .18s ease;}
 @keyframes fadeIn{from{opacity:0;transform:translateY(4px);}to{opacity:1;transform:none;}}
@@ -843,6 +846,7 @@ const UI = {
     state.currentTab = id;
     document.querySelectorAll('.tab-btn').forEach(b=>b.classList.toggle('active', b.dataset.tab===id));
     document.querySelectorAll('.tab-panel').forEach(p=>p.classList.toggle('active', p.dataset.panel===id));
+    { const c = document.querySelector('.content'); if (c) c.classList.toggle('content-wide', id==='fixtures'); }
     if (id==='dashboard') DashboardTab.render();
     if (id==='mappings') MappingsTab.enter(subView);
     if (id==='lbc') { const f = document.getElementById('lbc-frame'); if (f && f.src.indexOf('lbc-matcher.html') === -1) f.src = f.dataset.src; }
