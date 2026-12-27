@@ -118,10 +118,31 @@ window.PDC_TEAM_CONVERSIONS = [
   },
   {
     "type": "team",
+    "from": "Atletico Boca Juniors",
+    "to": "Boca Juniors",
+    "country": "Argentina",
+    "league": "Liga Nacional"
+  },
+  {
+    "type": "team",
     "from": "Regatas",
     "to": "Regatas Corrientes",
     "country": "Argentina",
     "league": "Liga Nacional"
+  },
+  {
+    "type": "team",
+    "from": "Fujian Sturgeons",
+    "to": "Fujian",
+    "country": "China",
+    "league": "Chinese Basketball Association"
+  },
+  {
+    "type": "team",
+    "from": "Tianjin Pioneers",
+    "to": "Tianjin",
+    "country": "China",
+    "league": "Chinese Basketball Association"
   },
   {
     "type": "team",
@@ -139,6 +160,13 @@ window.PDC_TEAM_CONVERSIONS = [
   },
   {
     "type": "team",
+    "from": "U-BT Cluj-Napoca",
+    "to": "CS Universitatea Cluj-Napoca",
+    "country": "Europe",
+    "league": "Liga ABA"
+  },
+  {
+    "type": "team",
     "from": "Paneruthraikos AS",
     "to": "Panerythraikos",
     "country": "Greece",
@@ -150,6 +178,13 @@ window.PDC_TEAM_CONVERSIONS = [
     "to": "Skallagrímur",
     "country": "Iceland",
     "league": ". Division"
+  },
+  {
+    "type": "team",
+    "from": "Reykjavik",
+    "to": "KR Basket",
+    "country": "Iceland",
+    "league": "Premier League"
   },
   {
     "type": "team",
@@ -174,9 +209,37 @@ window.PDC_TEAM_CONVERSIONS = [
   },
   {
     "type": "team",
+    "from": "Kumamoto Volters",
+    "to": "Kumamoto",
+    "country": "Japan",
+    "league": "B.League One"
+  },
+  {
+    "type": "team",
+    "from": "Twarde Pierniki Torun",
+    "to": "Polski Cukier Torun",
+    "country": "Poland",
+    "league": "Polska Liga Koszykówki"
+  },
+  {
+    "type": "team",
+    "from": "Fibwi Palma",
+    "to": "CB Bahia San Agustin",
+    "country": "Spain",
+    "league": "Primera FEB"
+  },
+  {
+    "type": "team",
     "from": "Taoyuan Leopards",
     "to": "Taiwan Beer Leopards",
     "country": "Taiwan",
     "league": "TPBL"
+  },
+  {
+    "type": "team",
+    "from": "Pizza Bulls CO Basket",
+    "to": "Co Basketbol",
+    "country": "Turkey",
+    "league": "TBL"
   }
 ];
