@@ -70,6 +70,7 @@ details.sport-block .table-wrap{margin-bottom:12px}
 details.section-fold>summary{display:flex;justify-content:space-between;align-items:center;gap:12px;cursor:pointer;list-style:none}details.section-fold>summary::-webkit-details-marker{display:none}details.section-fold>summary h2{margin:0}details.section-fold>summary .fold-hint::after{content:"Show \25BE"}details.section-fold[open]>summary .fold-hint::after{content:"Hide \25B4"}details.section-fold[open]>summary{margin-bottom:12px}details.section-fold>summary .count{margin-left:8px}
 /* Embedded in the League & Team Mapper (iframe): use the full frame width with tighter outer padding. */
 html.embedded body{padding:12px 14px}html.embedded .container{max-width:none}
+html.host-mapper .id-tool-toggle,html.host-mapper .id-tool-panel{display:none!important}
 /* Floating BCM ID tool */
 .id-tool-toggle{position:fixed;right:20px;bottom:20px;z-index:40;border-radius:999px;padding:10px 16px;box-shadow:0 6px 18px rgba(36,87,214,.35)}
 .id-tool-panel{position:fixed;right:20px;bottom:72px;z-index:41;width:340px;max-width:calc(100vw - 40px);max-height:calc(100vh - 100px);overflow:auto;background:#fff;border:1px solid var(--border);border-radius:12px;box-shadow:0 14px 36px rgba(15,23,42,.2);padding:14px}
@@ -81,7 +82,9 @@ html.embedded body{padding:12px 14px}html.embedded .container{max-width:none}
 </style>
 </head>
 <body>
-<script>try{if(window.self!==window.top)document.documentElement.classList.add("embedded");}catch(e){document.documentElement.classList.add("embedded");}</script>
+<script>try{if(window.self!==window.top)document.documentElement.classList.add("embedded");}catch(e){document.documentElement.classList.add("embedded");}
+/* Inside the League & Team Mapper: the mapper has its own floating BCM ID tool on every tab (window.IdTool), so hide this one. */
+try{if(window.parent!==window&&window.parent.IdTool)document.documentElement.classList.add("host-mapper");}catch(e){}</script>
 <main class="container">
   <h1>Multi-Sport Fixtures Priority League Manager</h1>
   <p class="intro">Manage Basketball, Ice hockey, Floorball, Waterpolo, Bandy, and Field hockey priority leagues, paste Flashscore fixtures, filter matches, keep a seven-date collection, and compare it against worked matches. Everything is stored in this browser.</p>

@@ -111,6 +111,18 @@ a{color:var(--accent);}
 .tab-btn.active{color:var(--accent);border-bottom-color:var(--accent);font-weight:600;}
 
 .content{flex:1;padding:24px;max-width:1360px;width:100%;margin:0 auto;}
+/* Floating BCM ID tool (all tabs, after sign-in). Uses the theme variables so it follows light/dark mode. */
+#idToolRoot{display:none;}
+#app.show ~ #idToolRoot{display:block;}
+#idToolToggle{position:fixed;right:20px;bottom:20px;z-index:900;border-radius:999px;padding:10px 16px;font-size:14px;box-shadow:0 6px 18px rgba(2,132,199,.35);}
+#idToolPanel{position:fixed;right:20px;bottom:72px;z-index:901;width:340px;max-width:calc(100vw - 40px);max-height:calc(100vh - 100px);overflow:auto;background:var(--surface-raised);color:var(--text);border:1px solid var(--border);border-radius:12px;box-shadow:0 14px 36px rgba(15,23,42,.25);padding:14px;}
+#idToolPanel[hidden]{display:none;}
+#idToolPanel .it-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;}
+#idToolPanel label{display:flex;justify-content:space-between;align-items:baseline;margin:6px 0 4px;font-weight:600;font-size:13px;}
+#idToolPanel textarea{width:100%;min-height:90px;border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--surface);color:var(--text);font:13px/1.5 var(--font-mono,ui-monospace,Consolas,monospace);resize:vertical;}
+#idToolPanel .it-actions{display:flex;gap:8px;margin-top:10px;}
+#idToolPanel .it-msg{margin-top:8px;font-size:12.5px;color:var(--text-dim);min-height:18px;}
+#idToolPanel .it-msg.ok{color:var(--success);}#idToolPanel .it-msg.warn{color:var(--warn);}#idToolPanel .it-msg.err{color:var(--danger);}
 /* Multi-Sport Fixtures tab: the embedded tool uses the full window width and height. */
 .content.content-wide{max-width:none;padding:8px 12px;}
 .content.content-wide #fixtures-frame{height:calc(100vh - 120px)!important;border-radius:6px!important;}
@@ -711,6 +723,20 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);cursor:po
 </div>
 
 <div id="toast-wrap"></div>
+
+<!-- Floating tool on every tab (shown after sign-in): BCM fixture IDs "a, b, c" -> one per line, copied so Excel pastes one ID per row. -->
+<div id="idToolRoot">
+  <button type="button" class="btn btn-primary" id="idToolToggle" aria-expanded="false" aria-controls="idToolPanel" title="Turn comma-separated BCM IDs into one ID per line for Excel">BCM IDs → column</button>
+  <div id="idToolPanel" role="dialog" aria-labelledby="idToolTitle" hidden>
+    <div class="it-head"><b id="idToolTitle">BCM IDs → Excel column</b><button type="button" class="btn btn-ghost" id="idToolClose" aria-label="Close" style="padding:4px 10px;">✕</button></div>
+    <label for="idToolInput">Paste the IDs from BCM</label>
+    <textarea id="idToolInput" spellcheck="false" placeholder="20196184, 20196185, 20196186"></textarea>
+    <label for="idToolOutput">One per line <span id="idToolCount" style="color:var(--text-dim);font-weight:500;">0 IDs</span></label>
+    <textarea id="idToolOutput" readonly spellcheck="false"></textarea>
+    <div class="it-actions"><button type="button" class="btn btn-primary" id="idToolCopyBtn">Copy for Excel</button><button type="button" class="btn btn-ghost" id="idToolClearBtn">Clear</button></div>
+    <div id="idToolMessage" class="it-msg" role="status" aria-live="polite"></div>
+  </div>
+</div>
 
 <script>
 /* ==========================================================================
@@ -2405,6 +2431,54 @@ const App = {
   }
 };
 
+/* ---------- floating BCM ID tool ----------
+   Splits a BCM ID list ("20196184, 20196185 ...") on commas, semicolons, pipes and whitespace, keeps the original
+   order, and joins the IDs with CRLF so Excel pastes one ID per row. Values that are not purely digits are left out
+   and named; duplicates are kept but reported; IDs Excel would alter (leading 0, more than 15 digits) are flagged.
+   Read-only: it touches no mapper data. */
+window.IdTool = (function(){   // window property: the embedded fixtures tool looks for it to hide its own copy of this tool
+  function split(text){
+    const tokens = String(text==null?'':text).split(/[\s,;|]+/).map(t=>t.replace(/^["']+|["']+$/g,'')).filter(Boolean);
+    const ids=[], invalid=[], seen=new Set(), dup=new Set();
+    for (const t of tokens){ if (/^\d+$/.test(t)){ if (seen.has(t)) dup.add(t); seen.add(t); ids.push(t); } else invalid.push(t); }
+    return { ids, invalid, duplicates:[...dup], excelRisk: ids.filter(id=>/^0/.test(id)||id.length>15), text: ids.join('\r\n') };
+  }
+  async function copyText(text){
+    const s = String(text==null?'':text);
+    try { if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext!==false){ await navigator.clipboard.writeText(s); return true; } } catch(e){}
+    try {
+      const ta=document.createElement('textarea'); ta.value=s; ta.setAttribute('readonly','');
+      ta.style.cssText='position:fixed;top:-1000px;opacity:0'; document.body.appendChild(ta); ta.focus(); ta.select();
+      const ok=document.execCommand && document.execCommand('copy'); ta.remove(); return !!ok;
+    } catch(e){ return false; }
+  }
+  function init(){
+    const $=id=>document.getElementById(id), toggle=$('idToolToggle'), panel=$('idToolPanel');
+    if (!toggle || !panel) return;
+    const input=$('idToolInput'), output=$('idToolOutput');
+    const msg=(t,k)=>{ const m=$('idToolMessage'); m.textContent=t||''; m.className='it-msg'+(k?' '+k:''); };
+    const list=a=>a.slice(0,5).join(', ')+(a.length>5?'…':'');
+    const notes=r=>[ r.invalid.length?`Left out ${r.invalid.length} value(s) that are not IDs: ${list(r.invalid)}.`:'',
+      r.duplicates.length?`${r.duplicates.length} ID(s) appear more than once (kept): ${list(r.duplicates)}.`:'',
+      r.excelRisk.length?`Excel may change ${r.excelRisk.length} ID(s) with a leading 0 or more than 15 digits; format the Excel column as Text before pasting.`:'' ].filter(Boolean).join(' ');
+    const update=()=>{ const r=split(input.value); output.value=r.ids.join('\n'); $('idToolCount').textContent=`${r.ids.length} ID${r.ids.length===1?'':'s'}`; const n=notes(r); msg(n,n?'warn':''); return r; };
+    const open=show=>{ panel.hidden=!show; toggle.setAttribute('aria-expanded', String(show)); (show?input:toggle).focus(); };
+    toggle.addEventListener('click', ()=>open(panel.hidden));
+    $('idToolClose').addEventListener('click', ()=>open(false));
+    panel.addEventListener('keydown', e=>{ if (e.key==='Escape'){ e.preventDefault(); open(false); } });
+    input.addEventListener('input', update);
+    $('idToolClearBtn').addEventListener('click', ()=>{ input.value=''; update(); input.focus(); });
+    $('idToolCopyBtn').addEventListener('click', async ()=>{
+      const r=update();
+      if (!r.ids.length){ msg('Paste at least one ID first.','err'); return; }
+      const ok = await IdTool.copyText(r.text), n=notes(r);
+      msg(ok?`Copied ${r.ids.length} ID${r.ids.length===1?'':'s'}. Paste into Excel: one ID per row.${n?' '+n:''}`:'Clipboard access was blocked. Select the list above and press Ctrl+C.', ok?(n?'warn':'ok'):'err');
+      if (!ok){ output.focus(); output.select(); }
+    });
+  }
+  return { split, copyText, init };
+})();
+IdTool.init();
 document.getElementById('login-password').addEventListener('keydown', e=>{ if (e.key==='Enter') Auth.login(); });
 document.getElementById('login-username').addEventListener('keydown', e=>{ if (e.key==='Enter') Auth.login(); });
 
