@@ -9,6 +9,8 @@
 <!-- SheetJS upgraded 0.18.5 -> 0.20.3 (patches CVE-2023-30533, CVE-2024-22363).
      SECURITY TODO (AppSec #5): self-host on approved Entain infra + add SRI. -->
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<!-- League & Team Mapper connection (read-only; same project URL + publishable key the Priority Datafeed Check uses). -->
+<script src="pdc-config.js"></script>
 <style>
 :root{
   /* Tech Teal & Navy (Clean & Corporate) */
@@ -363,6 +365,7 @@ const DFC = {
     await new Promise(r => setTimeout(r, 60));
 
     try {
+      await DQ.loadMapper();   // never throws; if it fails the mapper is simply not applied and the banner says why
       await DQ.validateDataFeedRows();
       document.getElementById('step-processing').classList.remove('active');
       document.getElementById('step-results').classList.add('active');
@@ -615,13 +618,16 @@ const DFC = {
   // Agent-facing status names. The engine keeps its internal dqStatus values
   // (Prepare Mapping and the review checkbox depend on them); these labels are
   // only what agents see on screen, in the filter and in the export.
-  AGENT_STATUSES: ['Valid Mapping', 'Wrong Mapping', 'Date not matching', 'Time not matching',
+  AGENT_STATUSES: ['Valid Mapping', 'Valid Mapping (mapper alias)', 'Wrong Mapping', 'Date not matching', 'Time not matching',
     'Needs Review', 'Incorrect BCM Event / Team Mismatch', 'Provider Data Missing', 'Missed Mapping', 'OP3', 'OP3 - Remove Mapping',
     'Not Mapped', 'Out of Scope'],
 
   agentStatus(r){
     switch (r && r.dqStatus){
-      case 'Valid Mapped': return 'Valid Mapping';
+      case 'Valid Mapped':
+        // Engine-valid ONLY because the League & Team Mapper accepted a team-name alias: kept separate so agents can spot-check it.
+        // An agent-promoted row (overridden) is the agent's decision and shows as a plain Valid Mapping.
+        return (r.mapperAlias && !r.overridden) ? 'Valid Mapping (mapper alias)' : 'Valid Mapping';
       case 'Mapping Review':
         if (r.swapConflict) return 'Wrong Mapping';          // ID belongs to another BCM event
         if (r.idMatch === false) return 'Wrong Mapping';     // ID not in provider file; a similar event exists
@@ -641,7 +647,7 @@ const DFC = {
 
   agentClass(label){
     return ({
-      'Valid Mapping':'correct', 'Wrong Mapping':'wrong', 'Date not matching':'wrong',
+      'Valid Mapping':'correct', 'Valid Mapping (mapper alias)':'correct', 'Wrong Mapping':'wrong', 'Date not matching':'wrong',
       'Time not matching':'review', 'Needs Review':'review', 'Incorrect BCM Event / Team Mismatch':'review', 'Provider Data Missing':'review',
       'Missed Mapping':'wrong', 'OP3':'op3', 'OP3 - Remove Mapping':'dq',
       'Not Mapped':'nomap', 'Out of Scope':'nomap'
@@ -674,6 +680,14 @@ const DFC = {
         + `BG Provider-ID index <b>${d.bgIndex||0}</b> · BR Provider-ID index <b>${d.brIndex||0}</b>.`
         + ((d.bgDupes&&d.bgDupes.length)||(d.brDupes&&d.brDupes.length)
             ? `<br>⚠ Duplicate EventIds (first kept): BG ${[...new Set(d.bgDupes)].length}, BR ${[...new Set(d.brDupes)].length}.` : '');
+      // League & Team Mapper status: always visible, so a rejected / unreachable mapper is never silent.
+      const ms = DQ.mapperState || { status: 'none' }, mi = DQ.mapperIdx;
+      if (ms.status === 'loaded' && mi){
+        const aliasRows = rows.filter(r => this.agentStatus(r) === 'Valid Mapping (mapper alias)').length;
+        warnEl.innerHTML += `<br>🔗 <b>League &amp; Team Mapper:</b> ${mi.leagueCount} leagues / ${mi.teamCount} teams loaded ${mi.loadedAt.toLocaleTimeString()} · team aliases accepted on <b>${aliasRows}</b> row(s) (shown as "Valid Mapping (mapper alias)").`;
+      } else if (ms.status === 'failed'){
+        warnEl.innerHTML += `<br><span style="color:var(--warn);font-weight:600;">⚠ League &amp; Team Mapper NOT applied:</span> ${this.esc(ms.message)} Team checks used the uploaded files only, so a team that the mapper would accept may show as "Incorrect BCM Event / Team Mismatch".`;
+      }
     }
 
     // Populate status + provider filter dropdowns from actual results, preserving
@@ -772,6 +786,7 @@ const DFC = {
       'Event Match': r.eventMatch===true?'Yes':r.eventMatch===false?'No':'',
       'Similarity %': r.similarity==null?'':r.similarity,
       'Agent Verified': r.overridden ? 'Yes' : '',
+      'Mapper Alias': S(r.mapperAliasDetail || ''),
       'Reason': S(r.reason),
       'Source File': S(r.sourceFile)
     }));
@@ -1430,6 +1445,124 @@ const DQ = {
     const m = s.match(/\b(reserves?|iii|ii|2nd|second team)\b/i) || s.match(/\S\s+(b)(?:\s+team)?\s*$/i);
     return m ? m[1] : '';
   },
+  /* ---- League & Team Mapper (READ ONLY) -----------------------------------------------------------
+     The mapper's `leagues` and `teams` tables (same source and exact-match rules as the Priority
+     Datafeed Check) are used ONLY to accept a team-name alias that the word comparison rejected:
+     a provider team that the mapper says IS the BCM event's team. Exact match after NFC / trim /
+     whitespace collapse / lower-case; no similarity score. The mapper never makes a row worse and
+     never overrides date, time, swapped-ID or wrong-ID checks. The BCM export has no league or
+     country, so the mapper league is found from the PROVIDER league name (betradar / betgenius
+     column) and is used only when exactly one mapper league matches. Not loaded => old behaviour. */
+  mapperIdx: null,
+  mapperState: { status: 'none', message: '' },        // none | loaded | failed
+  fetchImpl: null,                                    // tests inject a fake fetch
+  _mk(v){ let s = String(v==null?'':v).trim(); try { s = s.normalize('NFC'); } catch (e) {} return s.replace(/\s+/g,' ').toLowerCase(); },
+  _mSport(v){ const k = this._mk(v); return /^(ice[ -]?hockey|basket[ -]?ball)$/.test(k) ? k.replace(/[ -]/g,'') : k; },
+  _mNA(v){ const s = String(v==null?'':v).trim().toUpperCase(); return s === '' || s === 'N/A' || s === 'NA'; },
+  _mAliases(v){   // several provider league names may share one mapper row, separated by " & " (commas are NOT separators)
+    if (this._mNA(v)) return [];
+    const seen = {}, out = [];
+    String(v).trim().split(/\s+&\s+/).forEach(n => { n = n.trim(); const k = this._mk(n); if (n && !seen[k]) { seen[k] = true; out.push(n); } });
+    return out;
+  },
+  _mLeagueKey(sport, country, comp){ return this._mSport(sport) + '\u0001' + this._mk(country) + '\u0001' + this._mk(comp); },
+  setMapper(leagues, teams, source){
+    const L = this, providerLeagueIdx = new Map(), teamIdx = new Map();
+    (leagues || []).forEach(l => {
+      if (!l) return;
+      const lk = L._mLeagueKey(l.sport, l.country, l.bcm_competition);
+      [['sr', l.betradar], ['bg', l.betgenius]].forEach(p => L._mAliases(p[1]).forEach(n => {
+        const k = L._mSport(l.sport) + '\u0001' + p[0] + '\u0001' + L._mk(n);
+        if (!providerLeagueIdx.has(k)) providerLeagueIdx.set(k, new Set());
+        providerLeagueIdx.get(k).add(lk);
+      }));
+    });
+    (teams || []).forEach(t => {
+      if (!t || L._mNA(t.bcm_team)) return;           // a mapping with no BCM team resolves nothing
+      const lk = L._mLeagueKey(t.sport, t.country, t.bcm_competition), bcm = String(t.bcm_team).trim();
+      if (!teamIdx.has(lk)) teamIdx.set(lk, { sr: new Map(), bg: new Map() });
+      const e = teamIdx.get(lk);
+      [['sr', t.betradar_team], ['bg', t.bg_team]].forEach(p => {
+        if (L._mNA(p[1])) return;
+        const pk = L._mk(p[1]), m = e[p[0]];
+        if (!m.has(pk)) m.set(pk, new Map());
+        m.get(pk).set(L._mk(bcm), bcm);
+      });
+    });
+    this.mapperIdx = { providerLeagueIdx, teamIdx, leagueCount: (leagues || []).length, teamCount: (teams || []).length, source: source || 'injected', loadedAt: new Date() };
+    this.mapperState = { status: 'loaded', message: '' };
+    return this.mapperIdx;
+  },
+  clearMapper(reason){ this.mapperIdx = null; this.mapperState = reason ? { status: 'failed', message: reason } : { status: 'none', message: '' }; },
+  async _mFetch(url, key, table, columns){
+    const doFetch = this.fetchImpl || (typeof fetch === 'function' ? fetch.bind(window) : null);
+    if (!doFetch) throw new Error('This browser cannot make network requests.');
+    const PAGE = 1000; let rows = [], offset = 0;
+    for (;;){
+      const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      let timer; const deadline = new Promise((_, rej) => { timer = setTimeout(() => { rej(new Error('The League Mapper request for "' + table + '" timed out.')); if (ctl) ctl.abort(); }, 20000); });
+      let res;
+      try {
+        res = await Promise.race([doFetch(url + '/rest/v1/' + table + '?select=' + columns.join(',') + '&order=id.asc&limit=' + PAGE + '&offset=' + offset,
+          { method: 'GET', headers: { apikey: key, Accept: 'application/json' }, signal: ctl ? ctl.signal : undefined }), deadline]);
+      } catch (e) {
+        clearTimeout(timer);
+        throw new Error(e && /timed out/.test(e.message) ? e.message : 'Could not reach the League Mapper (' + ((e && e.message) || 'network error') + ').');
+      }
+      clearTimeout(timer);
+      if (!res.ok) throw new Error(res.status === 401 || res.status === 403
+        ? 'The League Mapper refused read access to "' + table + '" (HTTP ' + res.status + ').'
+        : 'The League Mapper returned HTTP ' + res.status + ' for "' + table + '".');
+      const data = await res.json();
+      if (!Array.isArray(data)) throw new Error('The League Mapper sent an unexpected response for "' + table + '".');
+      rows = rows.concat(data);
+      if (data.length < PAGE) return rows;
+      offset += PAGE;
+    }
+  },
+  // Never throws: on any problem the mapper is simply NOT applied and the reason is shown on the page.
+  async loadMapper(){
+    this.clearMapper('');
+    const c = (typeof window !== 'undefined' && window.PDC_CONFIG && typeof window.PDC_CONFIG === 'object') ? window.PDC_CONFIG : null;
+    const url = c ? String(c.supabaseUrl || '').trim().replace(/\/+$/, '') : '', key = c ? String(c.publishableKey || '') : '';
+    let bad = '';
+    if (!c) bad = 'No Supabase configuration was loaded (pdc-config.js).';
+    else if (!/^https:\/\//i.test(url)) bad = 'The Supabase URL is missing or does not use https.';
+    else if (!key) bad = 'No publishable key is configured.';
+    else if (/^sb_secret_/i.test(key) || /service_role/i.test(key)) bad = 'A secret key was supplied; only a publishable key is allowed.';
+    if (bad){ this.clearMapper(bad); return false; }
+    try {
+      const [leagues, teams] = await Promise.all([
+        this._mFetch(url, key, 'leagues', ['id', 'sport', 'country', 'bcm_competition', 'betradar', 'betgenius']),
+        this._mFetch(url, key, 'teams', ['id', 'sport', 'country', 'bcm_competition', 'bcm_team', 'betradar_team', 'bg_team'])
+      ]);
+      if (!leagues.length || !teams.length) throw new Error('No League Mapper data was returned (' + leagues.length + ' leagues, ' + teams.length + ' teams). Row Level Security may not allow reads of these tables.');
+      this.setMapper(leagues, teams, url);
+      return true;
+    } catch (e) { this.clearMapper(String((e && e.message) || e)); return false; }
+  },
+  // Mapper league of this event, from the provider league name. {status:'ok',key,code} | 'none' | 'ambiguous' | 'off'
+  mapperLeague(bcm, provider, hit){
+    const M = this.mapperIdx, code = provider === 'BR' ? 'sr' : provider === 'BG' ? 'bg' : '';
+    if (!M || !code) return { status: 'off' };
+    const f = (hit && hit.fields) || {}, row = (hit && hit.row) || {}, names = [f.league];
+    if (provider === 'BR') ['Unique Tournament', 'unique tournament', 'Tournament', 'tournament'].forEach(k => { if (row[k] != null) names.push(row[k]); });
+    const keys = new Set();
+    names.filter(n => n != null && String(n).trim()).forEach(n => {
+      const set = M.providerLeagueIdx.get(this._mSport(bcm && bcm.bcmSport) + '\u0001' + code + '\u0001' + this._mk(n));
+      if (set) set.forEach(k => keys.add(k));
+    });
+    if (keys.size === 1) return { status: 'ok', key: [...keys][0], code };
+    return { status: keys.size ? 'ambiguous' : 'none', code };
+  },
+  mapperResolve(lg, providerTeam){
+    if (!lg || lg.status !== 'ok') return { status: 'noLeague' };
+    const e = this.mapperIdx.teamIdx.get(lg.key), m = e && e[lg.code], hit = m ? m.get(this._mk(providerTeam)) : null;
+    if (!hit || !hit.size) return { status: 'unmapped' };
+    if (hit.size > 1) return { status: 'ambiguous', options: [...hit.values()] };
+    return { status: 'mapped', bcm: [...hit.values()][0] };
+  },
+
   teamIdentity(bcm, provider, f, hit){
     if (this.isTennis(bcm && bcm.bcmSport)) return null;
     const bt = this.bcmTeamsOf(bcm);
@@ -1438,15 +1571,26 @@ const DQ = {
     const ct = this.competitionTraits(this.competitionText(hit, provider));
     const B = { home: this.teamTraits(bt.home), away: this.teamTraits(bt.away) };
     const P = { home: this.teamTraits(pt.home), away: this.teamTraits(pt.away) };
+    const lg = this.mapperLeague(bcm, provider, hit);
     const build = (rev) => {
       const pair = { home: rev ? 'away' : 'home', away: rev ? 'home' : 'away' };
       const sides = {}; let fail = 0, aff = 0;
       for (const s of ['home','away']){
         const ps = pair[s];
         const r = this.sideIdentity(B[s], P[ps], ct);
-        sides[s] = { pass: r.pass, indicators: r.indicators, bcmName: bt[s], provName: pt[ps] };
-        if (!r.pass) fail++;
-        aff += DFC.sim(B[s].base, P[ps].base);
+        // Mapper alias: only ever RESCUES a side the word comparison rejected, and only when the mapper says
+        // this provider team IS exactly the BCM event's team (same league, same provider column).
+        let alias = null, mnote = '';
+        if (!r.pass && lg.status === 'ok'){
+          const m = this.mapperResolve(lg, pt[ps]);
+          if (m.status === 'mapped' && this._mk(m.bcm) === this._mk(bt[s])) alias = { provider: pt[ps], bcm: m.bcm };
+          else if (m.status === 'mapped') mnote = 'League & Team Mapper maps provider "' + pt[ps] + '" to BCM "' + m.bcm + '", not "' + bt[s] + '".';
+          else if (m.status === 'ambiguous') mnote = 'League & Team Mapper lists several BCM teams for provider "' + pt[ps] + '" (' + m.options.join(' / ') + '); not accepted.';
+        }
+        const pass = r.pass || !!alias;
+        sides[s] = { pass, indicators: alias ? [] : r.indicators, bcmName: bt[s], provName: pt[ps], alias, mnote };
+        if (!pass) fail++;
+        aff += alias ? 100 : DFC.sim(B[s].base, P[ps].base);
       }
       return { rev, sides, fail, aff: aff / 2 };
     };
@@ -1464,11 +1608,12 @@ const DQ = {
           ? this._tierMarker(/provider only/.test(t) ? r.provName : r.bcmName) : '';
         return mk ? t.replace(' marker ', " marker '" + mk + "' ") : t;
       });
-      reasons.push((s === 'home' ? 'Home' : 'Away') + ' team: BCM "' + r.bcmName + '" vs provider "' + r.provName + '": ' + inds.join(', ') + '.');
+      reasons.push((s === 'home' ? 'Home' : 'Away') + ' team: BCM "' + r.bcmName + '" vs provider "' + r.provName + '": ' + inds.join(', ') + '.' + (r.mnote ? ' ' + r.mnote : ''));
     }
     if (c.rev && fwd.fail > 0 && c.fail === 0) reasons.push('Home and away are reversed between BCM and the provider.');
     const side = s => ({ pass: c.sides[s].pass, indicators: c.sides[s].indicators });
-    return { home: side('home'), away: side('away'), fail: c.fail > 0, orientation: c.rev ? 'reversed' : 'forward', reasons };
+    const aliases = ['home','away'].filter(s => c.sides[s].alias).map(s => ({ side: s, provider: c.sides[s].alias.provider, bcm: c.sides[s].alias.bcm }));
+    return { home: side('home'), away: side('away'), fail: c.fail > 0, orientation: c.rev ? 'reversed' : 'forward', reasons, aliases };
   },
 
   STATUS_BADGE: {
@@ -1776,6 +1921,12 @@ const DQ = {
       ev.awayIdentity = idt ? idt.away.pass : null;
       ev.teamMismatch = !!(idt && idt.fail);
       ev.identityOrientation = idt ? idt.orientation : null;
+      // League & Team Mapper alias(es) that rescued a side the word comparison rejected (see teamIdentity).
+      // Set ONLY when an alias was actually applied, so every other result is byte-identical to before.
+      if (idt && idt.aliases && idt.aliases.length){
+        ev.mapperAlias = true;
+        ev.mapperAliasDetail = idt.aliases.map(a => (a.side === 'home' ? 'Home' : 'Away') + ': provider "' + a.provider + '" = BCM "' + a.bcm + '"').join('; ');
+      }
       const conflict = conflictReasons.length > 0;
       ev.swapConflict = !!swap;
       ev.dqStatus = conflict ? 'Mapping Review' : 'Valid Mapped';
@@ -1783,8 +1934,9 @@ const DQ = {
       const tennisTimeNote = (tennis && dOk !== false && tOk === false && !swap)
         ? 'Tennis: provider time differs but time-only differences are allowed for Tennis — kept as Valid Mapped.'
         : null;
+      const aliasNote = ev.mapperAlias ? 'Team name accepted via League & Team Mapper (' + ev.mapperAliasDetail + ').' : '';
       ev.reason = this.buildDqReason(ev, bcm,
-        conflict ? ('Exact Provider ID found but '+conflictReasons.join('; ')+' — needs review.') : tennisTimeNote);
+        [conflict ? ('Exact Provider ID found but '+conflictReasons.join('; ')+' — needs review.') : tennisTimeNote, aliasNote].filter(Boolean).join(' ') || null);
       return ev;
     }
     // ID not found in provider data → search event-level for a same-provider candidate.
@@ -1962,6 +2114,7 @@ const DQ = {
         homeIdentity: rec.homeIdentity!==undefined ? rec.homeIdentity : null,
         awayIdentity: rec.awayIdentity!==undefined ? rec.awayIdentity : null,
         teamMismatch: !!rec.teamMismatch,
+        mapperAlias: !!rec.mapperAlias, mapperAliasDetail: rec.mapperAliasDetail || '',
         identityOrientation: rec.identityOrientation!==undefined ? rec.identityOrientation : null,
         similarity: rec.similarity!=null ? Math.round(rec.similarity) : null,
         dqStatus: rec.dqStatus, reason: rec.reason, sourceFile: rec.sourceFile || ''
